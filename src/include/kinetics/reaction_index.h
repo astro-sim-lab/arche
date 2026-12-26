@@ -49,6 +49,7 @@ namespace rxn {
 constexpr int H_e_to_Hp_2e = 0;  // k_rxn[0]: H + e -> H+ + 2e
 constexpr int Hp_rec_caseB = 1;  // k_rxn[1]: H+ + e -> H + ph. (case B)
 constexpr int Hep_rec = 3;  // k_rxn[3]: He+ + e -> He + ph. (cool/cool fit)
+constexpr int Hepp_rec_caseB = 5;  // He++ + e -> He+ + ph. (case B)
 
 // ── H- formation / destruction ──
 constexpr int H_e_to_Hm = 6;      // k_rxn[6]: H + e -> H- + ph.
@@ -212,10 +213,10 @@ constexpr int rxn_4body_H = 273;   // adds extra H to product side
 namespace cooling_idx {
 // k_rxn[] channels producing H+ from neutral H/H2 (dyHp source sum).
 namespace Hp_producers {
-constexpr int H_CR = 543;     // k_rxn[543] H  + CR   -> H+ + e
-constexpr int H_CRph = 676;   // k_rxn[676] H  + CRph -> H+ + e
-constexpr int H2_CR = 547;    // k_rxn[547] H2 + CR   -> H2+ + e (H+ via dissoc)
-constexpr int H2_CRph = 550;  // k_rxn[550] H2 + CRph
+constexpr int H_CR = 543;        // k_rxn[543] H  + CR   -> H+ + e
+constexpr int H_CRph = 676;      // k_rxn[676] H  + CRph -> H+ + e
+constexpr int H2_CR = 547;       // k_rxn[547] H2 + CR   -> H + e + H+
+constexpr int H2_CR_HpHm = 550;  // k_rxn[550] H2 + CR   -> H+ + H-
 }  // namespace Hp_producers
 
 // k_rxn[] channels producing He+ (dyHep source sum).
@@ -295,6 +296,7 @@ static_assert(metal_grain::slot::grain_surface_begin +
 static_assert(rxn::H_e_to_Hp_2e >= 0 && rxn::H_e_to_Hp_2e < 100);
 static_assert(rxn::Hp_rec_caseB >= 0 && rxn::Hp_rec_caseB < 100);
 static_assert(rxn::Hep_rec >= 0 && rxn::Hep_rec < 100);
+static_assert(rxn::Hepp_rec_caseB >= 0 && rxn::Hepp_rec_caseB < 100);
 static_assert(rxn::H_e_to_Hm >= 0 && rxn::H_e_to_Hm < 100);
 static_assert(rxn::Hm_H_to_H2_e >= 0 && rxn::Hm_H_to_H2_e < 100);
 static_assert(rxn::Hm_e_to_H_2e >= 0 && rxn::Hm_e_to_H_2e < 100);

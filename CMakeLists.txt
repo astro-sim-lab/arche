@@ -47,6 +47,7 @@ find_package(HDF5 REQUIRED COMPONENTS C)
 add_library(arche STATIC
     src/lib/arche_api.cc
     src/lib/arche_capi.cc
+    src/lib/arche_float_io.cc
     src/thermo/eos.cc
     src/cooling/cooling_memo.cc
 )
@@ -143,6 +144,7 @@ if(ARCHE_INSTALL)
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/arche/api
     )
     install(FILES
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/include/core/fast_math.h
         ${CMAKE_CURRENT_SOURCE_DIR}/src/include/core/state.h
         ${CMAKE_CURRENT_SOURCE_DIR}/src/include/core/species_index.h
         ${CMAKE_CURRENT_SOURCE_DIR}/src/include/core/species_catalog.h

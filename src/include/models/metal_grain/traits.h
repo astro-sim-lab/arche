@@ -67,6 +67,7 @@ struct Nakauchi2021 {
     struct rate_idx {
       static constexpr int Hp_rec_caseB = rxn::Hp_rec_caseB;
       static constexpr int Hep_rec = rxn::Hep_rec;
+      static constexpr int Hepp_rec_caseB = rxn::Hepp_rec_caseB;
       static constexpr int Hm_H_to_H2_e = rxn::Hm_H_to_H2_e;
       static constexpr int H2p_H_to_H2_Hp = rxn::H2p_H_to_H2_Hp;
       static constexpr int three_H = rxn::three_H;
@@ -80,7 +81,7 @@ struct Nakauchi2021 {
       static constexpr int H2_CR_ch1 =
           metal_grain::cooling_idx::Hp_producers::H2_CR;
       static constexpr int H2_CR_ch2 =
-          metal_grain::cooling_idx::Hp_producers::H2_CRph;
+          metal_grain::cooling_idx::Hp_producers::H2_CR_HpHm;
     };
     struct Hep_producers {
       static constexpr int He_CR =
@@ -178,10 +179,8 @@ struct Nakauchi2021_Minimal {
           metal_grain_minimal::cooling_idx::Hp_producers::H_CRph;
       static constexpr int H2_CR_ch1 =
           metal_grain_minimal::cooling_idx::Hp_producers::H2_CR;
-      // The H2 CR-induced-photon channel (full id 551) is not in the keep-set.
-      // The cooling consumer currently reads both H2 channels unconditionally,
-      // so the absent second channel must be guarded when the compact cooling
-      // path is wired (cooling phase); -1 marks it absent.
+      // The H2 + CR -> H+ + H- channel (full id 551) is not in the keep-set;
+      // -1 marks it absent, and the cooling consumer skips it.
       static constexpr int H2_CR_ch2 = -1;
     };
     struct Hep_producers {
@@ -192,11 +191,14 @@ struct Nakauchi2021_Minimal {
     };
     // Grain H2 formation cooling.  Only the grain-catalysed 2H+grain channel
     // (compact slot 9) survives; the surface H2 formation channels need the
-    // physisorbed / chemisorbed H species (H_p / H_c) the network drops.
+    // physisorbed / chemisorbed H species (H_p / H_c) the network drops.  Its
+    // rate depends on the HD channel (compact slot 25) through grain_h2_hd.
     struct grain_H2 {
       static constexpr bool has_surface = false;
       static constexpr int two_H =
           metal_grain_minimal::special::rxn_2H_grain - 1;
+      static constexpr int two_D =
+          metal_grain_minimal::special::rxn_2D_grain - 1;
       static constexpr int surface_grgr = -1;
       static constexpr int surface_grdust = -1;
       static constexpr int H_dust_3body = -1;

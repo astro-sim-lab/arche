@@ -2,6 +2,8 @@
 // Licensed under the MIT found in the
 // https://github.com/astro-sim-lab/arche/blob/main/LICENSE
 #pragma once
+
+#include "fast_math.h"
 // ---------------------------------------------------------------------------
 // species_catalog.h — canonical species catalog shared by all models.
 //
@@ -151,23 +153,27 @@ struct SpeciesInfo {
 
 // ---------------------------------------------------------------------------
 // Canonical catalog, indexed by SpId value (kept in SpId declaration order).
-// Masses are the species masses in amu (consumers multiply by phys::m_p to
-// obtain grams).
+// Masses are the species masses in atomic mass units u (consumers multiply by
+// phys::m_u to obtain grams).  An atom has the mass of its principal isotope,
+// except Li, K and Mg, which have the standard atomic weight (6.941, 39.0983,
+// 24.305); a molecule has the sum of its atoms and an ion of charge z that sum
+// minus z m_e, both rounded to 5 decimals, with the electron
+// m_e = 0.000548579909 u (CODATA 2022).
 // ---------------------------------------------------------------------------
 // clang-format off
 inline constexpr SpeciesInfo kSpeciesCatalog[] = {
     {SpId::H, "H", 1.00783},       {SpId::H2, "H2", 2.01565},
-    {SpId::e, "e", 0.00055},       {SpId::Hp, "H+", 1.00728},
+    {SpId::e, "e", 0.000548579909}, {SpId::Hp, "H+", 1.00728},
     {SpId::H2p, "H2+", 2.0151},    {SpId::H3p, "H3+", 3.02293},
     {SpId::Hm, "H-", 1.00837},     {SpId::He, "He", 4.0026},
-    {SpId::Hep, "He+", 4.00205},   {SpId::Hepp, "He++", 4.0},
+    {SpId::Hep, "He+", 4.00205},   {SpId::Hepp, "He++", 4.00151},
     {SpId::HeHp, "HeH+", 5.00988}, {SpId::D, "D", 2.0141},
-    {SpId::HD, "HD", 3.02204},     {SpId::Dp, "D+", 2.01355},
-    {SpId::HDp, "HD+", 3.02149},   {SpId::Dm, "D-", 2.01465},
-    {SpId::Li, "Li", 6.941},       {SpId::LiH, "LiH", 7.949},
-    {SpId::Lip, "Li+", 6.94},      {SpId::Lim, "Li-", 6.942},
-    {SpId::LiHp, "LiH+", 7.949},   {SpId::Lipp, "Li++", 6.94},
-    {SpId::Lippp, "Li+++", 6.94},
+    {SpId::HD, "HD", 3.02193},     {SpId::Dp, "D+", 2.01355},
+    {SpId::HDp, "HD+", 3.02138},   {SpId::Dm, "D-", 2.01465},
+    {SpId::Li, "Li", 6.941},       {SpId::LiH, "LiH", 7.94883},
+    {SpId::Lip, "Li+", 6.94045},   {SpId::Lim, "Li-", 6.94155},
+    {SpId::LiHp, "LiH+", 7.94828}, {SpId::Lipp, "Li++", 6.9399},
+    {SpId::Lippp, "Li+++", 6.93935},
     // ── metal_grain extension ──
     // Carbon family
     {SpId::C, "C", 12.0},          {SpId::C2, "C2", 24.0},
@@ -200,7 +206,7 @@ inline constexpr SpeciesInfo kSpeciesCatalog[] = {
     // Ice mantle / grain surface species (mass mirrors the gas-phase parent)
     {SpId::H_p, "H_p", 1.00783},   {SpId::H_c, "H_c", 1.00783},
     {SpId::H2_p, "H2_p", 2.01565}, {SpId::D_p, "D_p", 2.0141},
-    {SpId::D_c, "D_c", 2.0141},    {SpId::HD_p, "HD_p", 3.02204},
+    {SpId::D_c, "D_c", 2.0141},    {SpId::HD_p, "HD_p", 3.02193},
     {SpId::O_p, "O_p", 15.99491},  {SpId::O2_p, "O2_p", 31.98983},
     {SpId::OH_p, "OH_p", 17.00274}, {SpId::CO_p, "CO_p", 27.99491},
     {SpId::CO2_p, "CO2_p", 43.98983}, {SpId::H2O_p, "H2O_p", 18.01056},

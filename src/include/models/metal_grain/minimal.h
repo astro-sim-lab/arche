@@ -3,7 +3,7 @@
 // https://github.com/astro-sim-lab/arche/blob/main/LICENSE
 #pragma once
 // ---------------------------------------------------------------------------
-// minimal.h — compact metal_grain Minimal network (44 species, 104 gas-phase
+// minimal.h — compact metal_grain Minimal network (44 species, 103 gas-phase
 // reactions + 10 grain-surface freeze-out reactions).
 //
 // A first-class composed model: a 44-species selection from the canonical
@@ -143,7 +143,7 @@ static_assert(loop::n_grain_react == N_grain,
 
 // ── Special-form gas-phase reactions (compact renumbering).  The grain-
 //    catalysed three-body reactions 2H+grain->H2 and 2D+grain->HD use a
-//    non-product-form rate law (rate = k * y[H or D] * nH); compute_rates
+//    non-product-form rate law (grain_h2_hd in rate_kernel.h); compute_rates
 //    selects these by compact num.  The full network's 4-body H reaction
 //    (full num 273) is not in the keep-set, so its sentinel never matches. ──
 namespace special {
@@ -206,6 +206,36 @@ make_full_to_compact() {
 }
 inline constexpr std::array<int, 2 * metal_grain::N_react> kFullToCompact =
     make_full_to_compact();
+
+// The rows of the full network's standard block (the first loop::n_std rows of
+// metal_grain::net::kReactions) whose reverse this model keeps, ascending: the rows the
+// detailed-balance loops of MappedRates visit.  The row-to-num map is the constexpr
+// network, so every full table has the same rows.
+constexpr int count_kept_std_rows() {
+  int n = 0;
+  for (int ire = 0; ire < metal_grain::loop::n_std; ++ire) {
+    const int num = metal_grain::net::kReactions[ire].num;
+    if (num >= 1 && num <= metal_grain::N_react &&
+        kFullToCompact[num - 1 + metal_grain::N_react] >= 0)
+      ++n;
+  }
+  return n;
+}
+inline constexpr int kNKeptStdRows = count_kept_std_rows();
+static_assert(kNKeptStdRows == loop::n_std,
+              "every kept standard reaction must have a row in the full standard block");
+constexpr std::array<int, kNKeptStdRows> make_kept_std_rows() {
+  std::array<int, kNKeptStdRows> r{};
+  int n = 0;
+  for (int ire = 0; ire < metal_grain::loop::n_std; ++ire) {
+    const int num = metal_grain::net::kReactions[ire].num;
+    if (num >= 1 && num <= metal_grain::N_react &&
+        kFullToCompact[num - 1 + metal_grain::N_react] >= 0)
+      r[n++] = ire;
+  }
+  return r;
+}
+inline constexpr std::array<int, kNKeptStdRows> kKeptStdRows = make_kept_std_rows();
 
 // The full-network species this model carries: the partition functions its kept
 // reactions (and its Saha sub-table) need.

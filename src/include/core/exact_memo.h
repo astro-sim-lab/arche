@@ -2,6 +2,8 @@
 // Licensed under the MIT found in the
 // https://github.com/astro-sim-lab/arche/blob/main/LICENSE
 #pragma once
+
+#include "fast_math.h"
 // ---------------------------------------------------------------------------
 // exact_memo.h — the last results of a pure function, keyed by the bits of its inputs
 //

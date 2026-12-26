@@ -20,6 +20,11 @@ namespace metal_grain {
 // PHOTON / CR are sentinels; unused slots are auto-padded with VACANT and
 // n_reactants / n_products are inferred (count of real species) by the
 // rxn()/saha_rxn() helpers.  Cmass/delE are stored verbatim.
+//
+// Cmass is (Π m_reactants / Π m_products)^{3/2} of the catalog masses
+// (core/species_catalog.h, times phys::m_u; photons excluded) to 6 significant
+// digits, in the network and the Saha rows alike.  Rows with Cmass 0.0
+// (forward-only), CR rows and delE = 0 rows keep their stored values.
 // ---------------------------------------------------------------------------
 
 namespace net {
@@ -48,52 +53,52 @@ constexpr GrainReaction grain_rxn(int num, std::initializer_list<int> reactants,
 
 // Standard / CR / charge-transfer reactions (821 rows).
 inline constexpr std::array<Reaction, 821> kReactions = {{
-    rxn(1, {Sp::H, Sp::e}, {Sp::e, Sp::e, Sp::Hp}, 3.58687e+40,
+    rxn(1, {Sp::H, Sp::e}, {Sp::e, Sp::e, Sp::Hp}, 3.64017e+40,
         -2.17871e-11),  // H + e- -> e- + e- + H+
-    rxn(2, {Sp::e, Sp::Hp}, {Sp::H, PHOTON}, 2.78795e-41,
+    rxn(2, {Sp::e, Sp::Hp}, {Sp::H, PHOTON}, 2.74712e-41,
         2.17871e-11),  // e- + H+ -> H + γ
-    rxn(3, {Sp::e, Sp::He}, {Sp::e, Sp::e, Sp::Hep}, 3.58467e+40,
+    rxn(3, {Sp::e, Sp::He}, {Sp::e, Sp::e, Sp::Hep}, 3.63794e+40,
         -3.93933e-11),  // e- + He -> e- + e- + He+
-    rxn(4, {Sp::e, Sp::Hep}, {Sp::He, PHOTON}, 2.78965e-41,
+    rxn(4, {Sp::e, Sp::Hep}, {Sp::He, PHOTON}, 2.74881e-41,
         3.93933e-11),  // e- + He+ -> He + γ
-    rxn(5, {Sp::e, Sp::Hep}, {Sp::e, Sp::e, Sp::Hepp}, 3.58669e+40,
+    rxn(5, {Sp::e, Sp::Hep}, {Sp::e, Sp::e, Sp::Hepp}, 3.63793e+40,
         -8.71859e-11),  // e- + He+ -> e- + e- + He++
-    rxn(6, {Sp::e, Sp::Hepp}, {Sp::Hep, PHOTON}, 2.78809e-41,
+    rxn(6, {Sp::e, Sp::Hepp}, {Sp::Hep, PHOTON}, 2.74882e-41,
         8.71859e-11),  // e- + He++ -> He+ + γ
-    rxn(7, {Sp::H, Sp::e}, {Sp::Hm, PHOTON}, 2.78799e-41,
+    rxn(7, {Sp::H, Sp::e}, {Sp::Hm, PHOTON}, 2.74716e-41,
         1.20867e-12),  // H + e- -> H- + γ
-    rxn(8, {Sp::H, Sp::Hm}, {Sp::H2, Sp::e}, 27755.2,
+    rxn(8, {Sp::H, Sp::Hm}, {Sp::H2, Sp::e}, 27863.0,
         5.96598e-12),  // H + H- -> H2 + e-
-    rxn(9, {Sp::H, Sp::Hp}, {Sp::H2p, PHOTON}, 7.73495e-37,
+    rxn(9, {Sp::H, Sp::Hp}, {Sp::H2p, PHOTON}, 7.6513e-37,
         4.24688e-12),  // H + H+ -> H2+ + γ
     rxn(10, {Sp::H, Sp::H2p}, {Sp::H2, Sp::Hp}, 1.00041,
         2.92778e-12),  // H + H2+ -> H2 + H+
     rxn(11, {Sp::H2, Sp::Hp}, {Sp::H, Sp::H2p}, 0.999591,
         -2.92778e-12),  // H2 + H+ -> H + H2+
-    rxn(12, {Sp::H2, Sp::e}, {Sp::H, Sp::H, Sp::e}, 1.2923e+36,
+    rxn(12, {Sp::H2, Sp::e}, {Sp::H, Sp::H, Sp::e}, 1.30643e+36,
         -7.17466e-12),  // H2 + e- -> H + H + e-
-    rxn(13, {Sp::H, Sp::H2}, {Sp::H, Sp::H, Sp::H}, 1.2923e+36,
+    rxn(13, {Sp::H, Sp::H2}, {Sp::H, Sp::H, Sp::H}, 1.30643e+36,
         -7.17466e-12),  // H + H2 -> H + H + H
-    rxn(14, {Sp::e, Sp::Hm}, {Sp::H, Sp::e, Sp::e}, 3.58682e+40,
+    rxn(14, {Sp::e, Sp::Hm}, {Sp::H, Sp::e, Sp::e}, 3.64012e+40,
         -1.20867e-12),  // e- + H- -> H + e- + e-
     rxn(15, {Sp::Hp, Sp::Hm}, {Sp::H, Sp::H}, 0.999985,
         2.05784e-11),  // H+ + H- -> H + H
-    rxn(16, {Sp::Hp, Sp::Hm}, {Sp::e, Sp::H2p}, 27743.8,
+    rxn(16, {Sp::Hp, Sp::Hm}, {Sp::e, Sp::H2p}, 27851.6,
         3.03821e-12),  // H+ + H- -> e- + H2+
-    rxn(17, {Sp::e, Sp::H2p}, {Sp::H, Sp::H}, 3.60435e-05,
+    rxn(17, {Sp::e, Sp::H2p}, {Sp::H, Sp::H}, 3.5904e-05,
         1.75402e-11),  // e- + H2+ -> H + H
     rxn(18, {Sp::H2p, Sp::Hm}, {Sp::H, Sp::H2}, 1.00039,
         2.35062e-11),  // H2+ + H- -> H + H2
-    rxn(19, {Sp::H, Sp::H, Sp::H}, {Sp::H, Sp::H2}, 7.73811e-37,
+    rxn(19, {Sp::H, Sp::H, Sp::H}, {Sp::H, Sp::H2}, 7.65443e-37,
         7.17466e-12),  // H + H + H -> H + H2
-    rxn(20, {Sp::H, Sp::H, Sp::H2}, {Sp::H2, Sp::H2}, 7.73811e-37,
+    rxn(20, {Sp::H, Sp::H, Sp::H2}, {Sp::H2, Sp::H2}, 7.65443e-37,
         7.17466e-12),  // H + H + H2 -> H2 + H2
-    rxn(21, {Sp::H2, Sp::H2}, {Sp::H, Sp::H, Sp::H2}, 1.2923e+36,
+    rxn(21, {Sp::H2, Sp::H2}, {Sp::H, Sp::H, Sp::H2}, 1.30643e+36,
         -7.17466e-12),  // H2 + H2 -> H + H + H2
-    rxn(22, {Sp::H, Sp::H}, {Sp::H, Sp::e, Sp::Hp}, 3.58687e+40,
+    rxn(22, {Sp::H, Sp::H}, {Sp::H, Sp::e, Sp::Hp}, 3.64017e+40,
         -2.17871e-11),                            // H + H -> H + e- + H+
     rxn(23, {Sp::H, Sp::H}, {Sp::H2}, 1.0, 0.0),  // H + H -> H2
-    rxn(24, {Sp::H2, Sp::Hep}, {Sp::H, Sp::Hp, Sp::He}, 1.2931e+36,
+    rxn(24, {Sp::H2, Sp::Hep}, {Sp::H, Sp::Hp, Sp::He}, 1.30723e+36,
         1.04316e-11),  // H2 + He+ -> H + H+ + He
     rxn(25, {Sp::H2p, Sp::He}, {Sp::H, Sp::HeHp}, 2.019,
         -1.34603e-12),  // H2+ + He -> H + HeH+
@@ -111,67 +116,67 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         1.34603e-12),  // H + HeH+ -> H2+ + He
     rxn(32, {Sp::H2, Sp::HeHp}, {Sp::H3p, Sp::He}, 0.762445,
         4.03655e-12),  // H2 + HeH+ -> H3+ + He
-    rxn(33, {Sp::H2p, Sp::Hm}, {Sp::e, Sp::H3p}, 42725.6,
+    rxn(33, {Sp::H2p, Sp::Hm}, {Sp::e, Sp::H3p}, 42891.7,
         8.65651e-12),  // H2+ + H- -> e- + H3+
-    rxn(34, {Sp::e, Sp::H3p}, {Sp::H, Sp::H2}, 2.34144e-05,
+    rxn(34, {Sp::e, Sp::H3p}, {Sp::H, Sp::H2}, 2.33237e-05,
         1.48497e-11),  // e- + H3+ -> H + H2
-    rxn(35, {Sp::e, Sp::H3p}, {Sp::H, Sp::H, Sp::H}, 3.02585e+31,
+    rxn(35, {Sp::e, Sp::H3p}, {Sp::H, Sp::H, Sp::H}, 3.04709e+31,
         7.67504e-12),  // e- + H3+ -> H + H + H
-    rxn(36, {Sp::e, Sp::HeHp}, {Sp::H, Sp::He}, 1.78522e-05,
+    rxn(36, {Sp::e, Sp::HeHp}, {Sp::H, Sp::He}, 1.77831e-05,
         1.88863e-11),  // e- + HeH+ -> H + He
-    rxn(37, {Sp::H2, Sp::He}, {Sp::H, Sp::H, Sp::He}, 1.2923e+36,
+    rxn(37, {Sp::H2, Sp::He}, {Sp::H, Sp::H, Sp::He}, 1.30643e+36,
         -7.17466e-12),  // H2 + He -> H + H + He
-    rxn(38, {Sp::H, Sp::Hm}, {Sp::H, Sp::H, Sp::e}, 3.58682e+40,
+    rxn(38, {Sp::H, Sp::Hm}, {Sp::H, Sp::H, Sp::e}, 3.64012e+40,
         -1.20867e-12),  // H + H- -> H + H + e-
-    rxn(39, {Sp::H2p, Sp::Hm}, {Sp::H, Sp::H, Sp::H}, 1.29281e+36,
+    rxn(39, {Sp::H2p, Sp::Hm}, {Sp::H, Sp::H, Sp::H}, 1.30695e+36,
         1.63316e-11),  // H2+ + H- -> H + H + H
-    rxn(40, {Sp::H2, Sp::e}, {Sp::H, Sp::Hm}, 3.60293e-05,
+    rxn(40, {Sp::H2, Sp::e}, {Sp::H, Sp::Hm}, 3.58899e-05,
         -5.96598e-12),  // H2 + e- -> H + H-
     rxn(41, {Sp::Hp, Sp::He}, {Sp::H, Sp::Hep}, 0.999388,
         -1.76062e-11),  // H+ + He -> H + He+
-    rxn(42, {Sp::Hm, Sp::He}, {Sp::H, Sp::e, Sp::He}, 3.58682e+40,
+    rxn(42, {Sp::Hm, Sp::He}, {Sp::H, Sp::e, Sp::He}, 3.64012e+40,
         -1.20867e-12),  // H- + He -> H + e- + He
-    rxn(43, {Sp::H, Sp::H, Sp::He}, {Sp::H2, Sp::He}, 7.73811e-37,
+    rxn(43, {Sp::H, Sp::H, Sp::He}, {Sp::H2, Sp::He}, 7.65443e-37,
         7.17466e-12),  // H + H + He -> H2 + He
-    rxn(44, {Sp::H, Sp::H2p}, {Sp::H3p, PHOTON}, 1.19119e-36,
+    rxn(44, {Sp::H, Sp::H2p}, {Sp::H3p, PHOTON}, 1.1783e-36,
         9.86518e-12),  // H + H2+ -> H3+ + γ
-    rxn(45, {Sp::H2, Sp::Hp}, {Sp::H3p, PHOTON}, 1.1907e-36,
+    rxn(45, {Sp::H2, Sp::Hp}, {Sp::H3p, PHOTON}, 1.17782e-36,
         6.9374e-12),  // H2 + H+ -> H3+ + γ
-    rxn(46, {Sp::Hp, Sp::He}, {Sp::HeHp, PHOTON}, 1.56169e-36,
+    rxn(46, {Sp::Hp, Sp::He}, {Sp::HeHp, PHOTON}, 1.5448e-36,
         2.90085e-12),  // H+ + He -> HeH+ + γ
-    rxn(47, {Sp::e, Sp::HD}, {Sp::H, Sp::e, Sp::D}, 8.39754e+35,
+    rxn(47, {Sp::e, Sp::HD}, {Sp::H, Sp::e, Sp::D}, 8.48888e+35,
         -7.23181e-12),  // e- + HD -> H + e- + D
-    rxn(48, {Sp::He, Sp::HD}, {Sp::H, Sp::He, Sp::D}, 8.39754e+35,
+    rxn(48, {Sp::He, Sp::HD}, {Sp::H, Sp::He, Sp::D}, 8.48888e+35,
         -7.23181e-12),  // He + HD -> H + He + D
-    rxn(49, {Sp::H2, Sp::HD}, {Sp::H, Sp::H2, Sp::D}, 8.39754e+35,
+    rxn(49, {Sp::H2, Sp::HD}, {Sp::H, Sp::H2, Sp::D}, 8.48888e+35,
         -7.23181e-12),  // H2 + HD -> H + H2 + D
-    rxn(50, {Sp::H, Sp::HD}, {Sp::H, Sp::H, Sp::D}, 8.39754e+35,
+    rxn(50, {Sp::H, Sp::HD}, {Sp::H, Sp::H, Sp::D}, 8.48888e+35,
         -7.23181e-12),  // H + HD -> H + H + D
-    rxn(51, {Sp::e, Sp::Dp}, {Sp::D, PHOTON}, 2.78909e-41,
+    rxn(51, {Sp::e, Sp::Dp}, {Sp::D, PHOTON}, 2.74825e-41,
         2.1793e-11),  // e- + D+ -> D + γ
     rxn(52, {Sp::Hp, Sp::D}, {Sp::H, Sp::Dp}, 0.999591,
         -5.92812e-15),  // H+ + D -> H + D+
     rxn(53, {Sp::H, Sp::Dp}, {Sp::Hp, Sp::D}, 1.00041,
         5.92812e-15),  // H + D+ -> H+ + D
-    rxn(54, {Sp::H, Sp::D}, {Sp::HD, PHOTON}, 1.19083e-36,
+    rxn(54, {Sp::H, Sp::D}, {Sp::HD, PHOTON}, 1.17801e-36,
         7.23181e-12),  // H + D -> HD + γ
-    rxn(55, {Sp::H2, Sp::D}, {Sp::H, Sp::HD}, 1.53891,
+    rxn(55, {Sp::H2, Sp::D}, {Sp::H, Sp::HD}, 1.53899,
         5.71558e-14),  // H2 + D -> H + HD
     rxn(56, {Sp::H, Sp::HDp}, {Sp::Hp, Sp::HD}, 1.00055,
         2.95775e-12),  // H + HD+ -> H+ + HD
-    rxn(57, {Sp::H2, Sp::Dp}, {Sp::Hp, Sp::HD}, 1.53954,
+    rxn(57, {Sp::H2, Sp::Dp}, {Sp::Hp, Sp::HD}, 1.53962,
         6.30839e-14),  // H2 + D+ -> H+ + HD
-    rxn(58, {Sp::H, Sp::HD}, {Sp::H2, Sp::D}, 0.649811,
+    rxn(58, {Sp::H, Sp::HD}, {Sp::H2, Sp::D}, 0.649775,
         -5.71558e-14),  // H + HD -> H2 + D
-    rxn(59, {Sp::Hp, Sp::HD}, {Sp::H2, Sp::Dp}, 0.649545,
+    rxn(59, {Sp::Hp, Sp::HD}, {Sp::H2, Sp::Dp}, 0.64951,
         -6.30839e-14),  // H+ + HD -> H2 + D+
-    rxn(60, {Sp::Hp, Sp::D}, {Sp::HDp, PHOTON}, 1.19018e-36,
+    rxn(60, {Sp::Hp, Sp::D}, {Sp::HDp, PHOTON}, 1.17737e-36,
         4.27406e-12),  // H+ + D -> HD+ + γ
-    rxn(61, {Sp::H, Sp::Dp}, {Sp::HDp, PHOTON}, 1.19066e-36,
+    rxn(61, {Sp::H, Sp::Dp}, {Sp::HDp, PHOTON}, 1.17785e-36,
         4.27999e-12),  // H + D+ -> HD+ + γ
-    rxn(62, {Sp::e, Sp::HDp}, {Sp::H, Sp::D}, 2.34247e-05,
+    rxn(62, {Sp::e, Sp::HDp}, {Sp::H, Sp::D}, 2.33327e-05,
         1.7513e-11),  // e- + HD+ -> H + D
-    rxn(63, {Sp::e, Sp::D}, {Sp::Dm, PHOTON}, 2.78909e-41,
+    rxn(63, {Sp::e, Sp::D}, {Sp::Dm, PHOTON}, 2.74825e-41,
         1.20909e-12),  // e- + D -> D- + γ
     rxn(64, {Sp::Dp, Sp::Dm}, {Sp::D, Sp::D}, 1.0,
         2.05839e-11),  // D+ + D- -> D + D
@@ -181,75 +186,75 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         4.15135e-16),  // H- + D -> H + D-
     rxn(67, {Sp::H, Sp::Dm}, {Sp::Hm, Sp::D}, 0.999606,
         -4.15135e-16),  // H + D- -> H- + D
-    rxn(68, {Sp::H, Sp::Dm}, {Sp::e, Sp::HD}, 42695.9,
+    rxn(68, {Sp::H, Sp::Dm}, {Sp::e, Sp::HD}, 42864.1,
         6.02273e-12),  // H + D- -> e- + HD
-    rxn(69, {Sp::e, Sp::D}, {Sp::e, Sp::e, Sp::Dp}, 3.5854e+40,
+    rxn(69, {Sp::e, Sp::D}, {Sp::e, Sp::e, Sp::Dp}, 3.63868e+40,
         -2.1793e-11),  // e- + D -> e- + e- + D+
     rxn(70, {Sp::Hep, Sp::D}, {Sp::He, Sp::Dp}, 1.0002,
         1.76003e-11),  // He+ + D -> He + D+
     rxn(71, {Sp::He, Sp::Dp}, {Sp::Hep, Sp::D}, 0.999796,
         -1.76003e-11),  // He + D+ -> He+ + D
-    rxn(72, {Sp::H2p, Sp::D}, {Sp::H, Sp::HDp}, 1.5387,
+    rxn(72, {Sp::H2p, Sp::D}, {Sp::H, Sp::HDp}, 1.53878,
         2.7183e-14),  // H2+ + D -> H + HD+
     rxn(73, {Sp::D, Sp::HDp}, {Sp::HD, Sp::Dp}, 1.00014,
         2.95182e-12),  // D + HD+ -> HD + D+
-    rxn(74, {Sp::H, Sp::HDp}, {Sp::H2p, Sp::D}, 0.6499,
+    rxn(74, {Sp::H, Sp::HDp}, {Sp::H2p, Sp::D}, 0.649864,
         -2.7183e-14),  // H + HD+ -> H2+ + D
-    rxn(75, {Sp::e, Sp::HD}, {Sp::H, Sp::Dm}, 2.34215e-05,
+    rxn(75, {Sp::e, Sp::HD}, {Sp::H, Sp::Dm}, 2.33295e-05,
         -6.02273e-12),  // e- + HD -> H + D-
-    rxn(76, {Sp::e, Sp::HD}, {Sp::Hm, Sp::D}, 2.34122e-05,
+    rxn(76, {Sp::e, Sp::HD}, {Sp::Hm, Sp::D}, 2.33203e-05,
         -6.02314e-12),  // e- + HD -> H- + D
-    rxn(77, {Sp::Hp, Sp::Dm}, {Sp::e, Sp::HDp}, 42672.6,
+    rxn(77, {Sp::Hp, Sp::Dm}, {Sp::e, Sp::HDp}, 42840.7,
         3.06497e-12),  // H+ + D- -> e- + HD+
-    rxn(78, {Sp::Hm, Sp::Dp}, {Sp::e, Sp::HDp}, 42706.9,
+    rxn(78, {Sp::Hm, Sp::Dp}, {Sp::e, Sp::HDp}, 42875.1,
         3.07132e-12),  // H- + D+ -> e- + HD+
-    rxn(79, {Sp::e, Sp::Dm}, {Sp::e, Sp::e, Sp::D}, 3.5854e+40,
+    rxn(79, {Sp::e, Sp::Dm}, {Sp::e, Sp::e, Sp::D}, 3.63868e+40,
         -1.20909e-12),  // e- + D- -> e- + e- + D
-    rxn(80, {Sp::H, Sp::Dm}, {Sp::H, Sp::e, Sp::D}, 3.5854e+40,
+    rxn(80, {Sp::H, Sp::Dm}, {Sp::H, Sp::e, Sp::D}, 3.63868e+40,
         -1.20909e-12),  // H + D- -> H + e- + D
-    rxn(81, {Sp::He, Sp::Dm}, {Sp::e, Sp::He, Sp::D}, 3.5854e+40,
+    rxn(81, {Sp::He, Sp::Dm}, {Sp::e, Sp::He, Sp::D}, 3.63868e+40,
         -1.20909e-12),  // He + D- -> e- + He + D
     rxn(82, {Sp::Hm, Sp::Dp}, {Sp::H, Sp::D}, 1.00039,
         2.05844e-11),  // H- + D+ -> H + D
     rxn(83, {Sp::H2p, Sp::Dm}, {Sp::H2, Sp::D}, 1.0,
         2.35058e-11),  // H2+ + D- -> H2 + D
-    rxn(84, {Sp::H2p, Sp::Dm}, {Sp::H, Sp::H, Sp::D}, 1.2923e+36,
+    rxn(84, {Sp::H2p, Sp::Dm}, {Sp::H, Sp::H, Sp::D}, 1.30643e+36,
         1.63311e-11),  // H2+ + D- -> H + H + D
     rxn(85, {Sp::Hm, Sp::HDp}, {Sp::H, Sp::HD}, 1.00053,
         2.35362e-11),  // H- + HD+ -> H + HD
-    rxn(86, {Sp::Hm, Sp::HDp}, {Sp::H, Sp::H, Sp::D}, 8.40199e+35,
+    rxn(86, {Sp::Hm, Sp::HDp}, {Sp::H, Sp::H, Sp::D}, 8.49339e+35,
         1.63044e-11),  // H- + HD+ -> H + H + D
     rxn(87, {Sp::HDp, Sp::Dm}, {Sp::D, Sp::HD}, 1.00014,
         2.35358e-11),  // HD+ + D- -> D + HD
-    rxn(88, {Sp::HDp, Sp::Dm}, {Sp::H, Sp::D, Sp::D}, 8.39868e+35,
+    rxn(88, {Sp::HDp, Sp::Dm}, {Sp::H, Sp::D, Sp::D}, 8.49004e+35,
         1.6304e-11),  // HD+ + D- -> H + D + D
     rxn(89, {Sp::Hep, Sp::Dm}, {Sp::He, Sp::D}, 1.0002,
         3.81842e-11),  // He+ + D- -> He + D
     rxn(90, {Sp::H2p, Sp::D}, {Sp::H2, Sp::Dp}, 1.0,
         2.92185e-12),  // H2+ + D -> H2 + D+
-    rxn(91, {Sp::H2p, Sp::D}, {Sp::Hp, Sp::HD}, 1.53954,
+    rxn(91, {Sp::H2p, Sp::D}, {Sp::Hp, Sp::HD}, 1.53962,
         2.98494e-12),  // H2+ + D -> H+ + HD
-    rxn(92, {Sp::H, Sp::HDp}, {Sp::H2, Sp::Dp}, 0.6499,
+    rxn(92, {Sp::H, Sp::HDp}, {Sp::H2, Sp::Dp}, 0.649864,
         2.89467e-12),  // H + HD+ -> H2 + D+
     rxn(93, {Sp::H2, Sp::Dp}, {Sp::H2p, Sp::D}, 1.0,
         -2.92185e-12),  // H2 + D+ -> H2+ + D
-    rxn(94, {Sp::H2, Sp::Dp}, {Sp::H, Sp::HDp}, 1.5387,
+    rxn(94, {Sp::H2, Sp::Dp}, {Sp::H, Sp::HDp}, 1.53878,
         -2.89467e-12),  // H2 + D+ -> H + HD+
     rxn(95, {Sp::Hp, Sp::HD}, {Sp::H, Sp::HDp}, 0.999454,
         -2.95775e-12),  // H+ + HD -> H + HD+
-    rxn(96, {Sp::Hp, Sp::HD}, {Sp::H2p, Sp::D}, 0.649545,
+    rxn(96, {Sp::Hp, Sp::HD}, {Sp::H2p, Sp::D}, 0.649509,
         -2.98494e-12),  // H+ + HD -> H2+ + D
     rxn(97, {Sp::HD, Sp::Dp}, {Sp::D, Sp::HDp}, 0.999863,
         -2.95182e-12),  // HD + D+ -> D + HD+
     rxn(98, {Sp::Hep, Sp::HD}, {Sp::He, Sp::HDp}, 1.00007,
         1.46485e-11),  // He+ + HD -> He + HD+
-    rxn(99, {Sp::Hep, Sp::HD}, {Sp::Hp, Sp::He, Sp::D}, 8.40268e+35,
+    rxn(99, {Sp::Hep, Sp::HD}, {Sp::Hp, Sp::He, Sp::D}, 8.49408e+35,
         1.03744e-11),  // He+ + HD -> H+ + He + D
-    rxn(100, {Sp::Hep, Sp::HD}, {Sp::H, Sp::He, Sp::Dp}, 8.39925e+35,
+    rxn(100, {Sp::Hep, Sp::HD}, {Sp::H, Sp::He, Sp::Dp}, 8.49061e+35,
         1.03685e-11),  // He+ + HD -> H + He + D+
     rxn(101, {Sp::H, Sp::CH}, {Sp::H2, Sp::C}, 0.399019,
         1.6163e-12),  // H + CH -> H2 + C
-    rxn(102, {Sp::H, Sp::CH}, {Sp::H, Sp::H, Sp::C}, 5.15654e+35,
+    rxn(102, {Sp::H, Sp::CH}, {Sp::H, Sp::H, Sp::C}, 5.21292e+35,
         -5.55836e-12),  // H + CH -> H + H + C
     rxn(103, {Sp::H, Sp::CH2}, {Sp::H2, Sp::CH}, 0.395431,
         2.36361e-13),  // H + CH2 -> H2 + CH
@@ -259,11 +264,11 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         -9.94663e-15),  // H + CH4 -> H2 + CH3
     rxn(106, {Sp::H, Sp::OH}, {Sp::H2, Sp::O}, 0.387493,
         1.05345e-13),  // H + OH -> H2 + O
-    rxn(107, {Sp::H, Sp::OH}, {Sp::H, Sp::H, Sp::O}, 5.00759e+35,
+    rxn(107, {Sp::H, Sp::OH}, {Sp::H, Sp::H, Sp::O}, 5.06234e+35,
         -7.06931e-12),  // H + OH -> H + H + O
     rxn(108, {Sp::H, Sp::H2O}, {Sp::H2, Sp::OH}, 0.385452,
         -9.96124e-13),  // H + H2O -> H2 + OH
-    rxn(109, {Sp::H, Sp::H2O}, {Sp::H, Sp::H, Sp::OH}, 4.98122e+35,
+    rxn(109, {Sp::H, Sp::H2O}, {Sp::H, Sp::H, Sp::OH}, 5.03568e+35,
         -8.17078e-12),  // H + H2O -> H + H + OH
     rxn(110, {Sp::H, Sp::C2}, {Sp::C, Sp::CH}, 0.0609984,
         -4.43952e-12),  // H + C2 -> C + CH
@@ -273,7 +278,7 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         1.14219e-12),  // H + H2CO -> H2 + HCO
     rxn(113, {Sp::H, Sp::O2}, {Sp::O, Sp::OH}, 0.0408176,
         -1.12678e-12),  // H + O2 -> O + OH
-    rxn(114, {Sp::H, Sp::O2}, {Sp::H, Sp::O, Sp::O}, 2.04398e+34,
+    rxn(114, {Sp::H, Sp::O2}, {Sp::H, Sp::O, Sp::O}, 2.06633e+34,
         -8.19609e-12),  // H + O2 -> H + O + O
     rxn(115, {Sp::H, Sp::O2H}, {Sp::O, Sp::H2O}, 0.0392231,
         3.70921e-12),  // H + O2H -> O + H2O
@@ -313,7 +318,7 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         -3.17495e-14),  // H+ + O -> H + O+
     rxn(133, {Sp::H2, Sp::CH}, {Sp::H, Sp::CH2}, 2.52889,
         -2.36361e-13),  // H2 + CH -> H + CH2
-    rxn(134, {Sp::H2, Sp::CH}, {Sp::H, Sp::H2, Sp::C}, 5.15654e+35,
+    rxn(134, {Sp::H2, Sp::CH}, {Sp::H, Sp::H2, Sp::C}, 5.21292e+35,
         -5.55836e-12),  // H2 + CH -> H + H2 + C
     rxn(135, {Sp::H2, Sp::CH2}, {Sp::H, Sp::CH3}, 2.54862,
         4.09589e-13),  // H2 + CH2 -> H + CH3
@@ -321,15 +326,15 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         9.94663e-15),  // H2 + CH3 -> H + CH4
     rxn(137, {Sp::H2, Sp::OH}, {Sp::H, Sp::H2O}, 2.59435,
         9.96124e-13),  // H2 + OH -> H + H2O
-    rxn(138, {Sp::H2, Sp::OH}, {Sp::H, Sp::H2, Sp::O}, 5.00759e+35,
+    rxn(138, {Sp::H2, Sp::OH}, {Sp::H, Sp::H2, Sp::O}, 5.06234e+35,
         -7.06931e-12),  // H2 + OH -> H + H2 + O
-    rxn(139, {Sp::H2, Sp::H2O}, {Sp::H, Sp::H2, Sp::OH}, 4.98122e+35,
+    rxn(139, {Sp::H2, Sp::H2O}, {Sp::H, Sp::H2, Sp::OH}, 5.03568e+35,
         -8.17078e-12),  // H2 + H2O -> H + H2 + OH
     rxn(140, {Sp::H2, Sp::O2}, {Sp::H, Sp::O2H}, 2.69982,
         -3.83986e-12),  // H2 + O2 -> H + O2H
     rxn(141, {Sp::H2, Sp::O2}, {Sp::OH, Sp::OH}, 0.105338,
         -1.23212e-12),  // H2 + O2 -> OH + OH
-    rxn(142, {Sp::H2, Sp::O2}, {Sp::H2, Sp::O, Sp::O}, 2.04398e+34,
+    rxn(142, {Sp::H2, Sp::O2}, {Sp::H2, Sp::O, Sp::O}, 2.06633e+34,
         -8.19609e-12),  // H2 + O2 -> H2 + O + O
     rxn(143, {Sp::H2, Sp::O2H}, {Sp::H, Sp::H2O2}, 2.7036,
         -1.17792e-12),                             // H2 + O2H -> H + H2O2
@@ -414,11 +419,11 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         2.66194e-12),  // O2H + O2H -> O2 + H2O2
     rxn(184, {Sp::H, Sp::HCO}, {Sp::H2, Sp::CO}, 0.372819,
         6.17347e-12),  // H + HCO -> H2 + CO
-    rxn(185, {Sp::H, Sp::C}, {Sp::CH, PHOTON}, 1.93928e-36,
+    rxn(185, {Sp::H, Sp::C}, {Sp::CH, PHOTON}, 1.91831e-36,
         5.55836e-12),  // H + C -> CH + γ
-    rxn(186, {Sp::C, Sp::C}, {Sp::C2, PHOTON}, 3.17924e-35,
+    rxn(186, {Sp::C, Sp::C}, {Sp::C2, PHOTON}, 3.14485e-35,
         9.99787e-12),  // C + C -> C2 + γ
-    rxn(187, {Sp::C, Sp::O}, {Sp::CO, PHOTON}, 3.88349e-35,
+    rxn(187, {Sp::C, Sp::O}, {Sp::CO, PHOTON}, 3.84149e-35,
         1.77977e-11),  // C + O -> CO + γ
     rxn(188, {Sp::C, Sp::CH}, {Sp::H, Sp::C2}, 16.3939,
         4.43952e-12),  // C + CH -> H + C2
@@ -430,15 +435,15 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         9.60159e-12),  // C + O2 -> O + CO
     rxn(192, {Sp::CH3, Sp::HCO}, {Sp::CH4, Sp::CO}, 0.956627,
         6.18342e-12),  // CH3 + HCO -> CH4 + CO
-    rxn(193, {Sp::H, Sp::O}, {Sp::OH, PHOTON}, 1.99697e-36,
+    rxn(193, {Sp::H, Sp::O}, {Sp::OH, PHOTON}, 1.97537e-36,
         7.06931e-12),  // H + O -> OH + γ
-    rxn(194, {Sp::O, Sp::O}, {Sp::O2, PHOTON}, 4.89242e-35,
+    rxn(194, {Sp::O, Sp::O}, {Sp::O2, PHOTON}, 4.83951e-35,
         8.19609e-12),  // O + O -> O2 + γ
     rxn(195, {Sp::CH, Sp::O}, {Sp::H, Sp::CO}, 20.0254,
         1.22393e-11),  // CH + O -> H + CO
-    rxn(196, {Sp::CH, Sp::O}, {Sp::e, Sp::HCOp}, 1489670.0,
+    rxn(196, {Sp::CH, Sp::O}, {Sp::e, Sp::HCOp}, 1495460.0,
         1.97438e-13),  // CH + O -> e- + HCO+
-    rxn(197, {Sp::CH2, Sp::O}, {Sp::H, Sp::H, Sp::CO}, 1.02333e+37,
+    rxn(197, {Sp::CH2, Sp::O}, {Sp::H, Sp::H, Sp::CO}, 1.03452e+37,
         5.30102e-12),  // CH2 + O -> H + H + CO
     rxn(198, {Sp::CH3, Sp::O}, {Sp::H, Sp::H2CO}, 22.3942,
         4.75044e-12),  // CH3 + O -> H + H2CO
@@ -492,21 +497,21 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         2.44182e-12),  // H+ + O2 -> H + O2+
     rxn(223, {Sp::Hp, Sp::CO2}, {Sp::O, Sp::HCOp}, 0.0295213,
         1.00881e-12),  // H+ + CO2 -> O + HCO+
-    rxn(224, {Sp::Hm, Sp::C}, {Sp::e, Sp::CH}, 69558.5,
+    rxn(224, {Sp::Hm, Sp::C}, {Sp::e, Sp::CH}, 69828.8,
         4.34968e-12),  // H- + C -> e- + CH
-    rxn(225, {Sp::Hm, Sp::O}, {Sp::e, Sp::OH}, 71627.6,
+    rxn(225, {Sp::Hm, Sp::O}, {Sp::e, Sp::OH}, 71905.9,
         5.86064e-12),  // H- + O -> e- + OH
-    rxn(226, {Sp::Hm, Sp::CH}, {Sp::e, Sp::CH2}, 70189.7,
+    rxn(226, {Sp::Hm, Sp::CH}, {Sp::e, Sp::CH2}, 70462.4,
         5.72962e-12),  // H- + CH -> e- + CH2
-    rxn(227, {Sp::Hm, Sp::CH2}, {Sp::e, Sp::CH3}, 70737.5,
+    rxn(227, {Sp::Hm, Sp::CH2}, {Sp::e, Sp::CH3}, 71012.4,
         6.37557e-12),  // H- + CH2 -> e- + CH3
-    rxn(228, {Sp::Hm, Sp::CH3}, {Sp::e, Sp::CH4}, 71217.8,
+    rxn(228, {Sp::Hm, Sp::CH3}, {Sp::e, Sp::CH4}, 71494.5,
         5.97593e-12),  // H- + CH3 -> e- + CH4
-    rxn(229, {Sp::Hm, Sp::OH}, {Sp::e, Sp::H2O}, 72006.8,
+    rxn(229, {Sp::Hm, Sp::OH}, {Sp::e, Sp::H2O}, 72286.6,
         6.96211e-12),  // H- + OH -> e- + H2O
-    rxn(230, {Sp::Hm, Sp::CO}, {Sp::e, Sp::HCO}, 74446.8,
+    rxn(230, {Sp::Hm, Sp::CO}, {Sp::e, Sp::HCO}, 74736.0,
         -2.07484e-13),  // H- + CO -> e- + HCO
-    rxn(231, {Sp::Hm, Sp::HCO}, {Sp::e, Sp::H2CO}, 74581.9,
+    rxn(231, {Sp::Hm, Sp::HCO}, {Sp::e, Sp::H2CO}, 74871.7,
         4.8238e-12),  // H- + HCO -> e- + H2CO
     rxn(232, {Sp::H2p, Sp::C}, {Sp::H, Sp::CHp}, 2.50528,
         6.03405e-12),  // H2+ + C -> H + CH+
@@ -524,7 +529,7 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         4.49794e-12),  // H2+ + CH4 -> H2 + CH4+
     rxn(239, {Sp::H2p, Sp::CH4}, {Sp::H, Sp::CH5p}, 2.58028,
         4.70291e-12),  // H2+ + CH4 -> H + CH5+
-    rxn(240, {Sp::H2p, Sp::CH4}, {Sp::H, Sp::H2, Sp::CH3p}, 5.03462e+35,
+    rxn(240, {Sp::H2p, Sp::CH4}, {Sp::H, Sp::H2, Sp::CH3p}, 5.08966e+35,
         1.76562e-12),  // H2+ + CH4 -> H + H2 + CH3+
     rxn(241, {Sp::H2p, Sp::OH}, {Sp::H2, Sp::OHp}, 0.999639,
         3.86039e-12),  // H2+ + OH -> H2 + OH+
@@ -546,7 +551,7 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         1.16718e-11),  // H2+ + HCO -> H2 + HCO+
     rxn(250, {Sp::H2p, Sp::H2CO}, {Sp::H2, Sp::H2COp}, 0.999618,
         7.26036e-12),  // H2+ + H2CO -> H2 + H2CO+
-    rxn(251, {Sp::H2p, Sp::H2CO}, {Sp::H, Sp::H2, Sp::HCOp}, 4.8074e+35,
+    rxn(251, {Sp::H2p, Sp::H2CO}, {Sp::H, Sp::H2, Sp::HCOp}, 4.85996e+35,
         5.63934e-12),  // H2+ + H2CO -> H + H2 + HCO+
     rxn(252, {Sp::H2p, Sp::O2}, {Sp::H, Sp::O2Hp}, 2.69878,
         2.68619e-12),  // H2+ + O2 -> H + O2H+
@@ -578,69 +583,69 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         4.76545e-12),  // H3+ + H2CO -> H2 + H2COH+
     rxn(266, {Sp::H3p, Sp::CO2}, {Sp::H2, Sp::HOCOp}, 1.7753,
         1.93049e-12),  // H3+ + CO2 -> H2 + HOCO+
-    rxn(267, {Sp::Hep, Sp::CH}, {Sp::H, Sp::He, Sp::Cp}, 5.15583e+35,
+    rxn(267, {Sp::Hep, Sp::CH}, {Sp::H, Sp::He, Sp::Cp}, 5.2122e+35,
         1.5688e-11),  // He+ + CH -> H + He + C+
     rxn(268, {Sp::Hep, Sp::CH}, {Sp::He, Sp::CHp}, 0.999857,
         2.23288e-11),  // He+ + CH -> He + CH+
-    rxn(269, {Sp::Hep, Sp::CH2}, {Sp::H, Sp::He, Sp::CHp}, 5.10945e+35,
+    rxn(269, {Sp::Hep, Sp::CH2}, {Sp::H, Sp::He, Sp::CHp}, 5.16531e+35,
         1.53905e-11),  // He+ + CH2 -> H + He + CH+
-    rxn(270, {Sp::Hep, Sp::CH2}, {Sp::H2, Sp::He, Sp::Cp}, 2.03878e+35,
+    rxn(270, {Sp::Hep, Sp::CH2}, {Sp::H2, Sp::He, Sp::Cp}, 2.06107e+35,
         1.59244e-11),  // He+ + CH2 -> H2 + He + C+
-    rxn(271, {Sp::Hep, Sp::CH3}, {Sp::H2, Sp::He, Sp::CHp}, 2.00479e+35,
+    rxn(271, {Sp::Hep, Sp::CH3}, {Sp::H2, Sp::He, Sp::CHp}, 2.0267e+35,
         1.49809e-11),  // He+ + CH3 -> H2 + He + CH+
-    rxn(272, {Sp::Hep, Sp::CH4}, {Sp::Hp, Sp::He, Sp::CH3}, 5.03949e+35,
+    rxn(272, {Sp::Hep, Sp::CH4}, {Sp::Hp, Sp::He, Sp::CH3}, 5.09458e+35,
         1.04216e-11),  // He+ + CH4 -> H+ + He + CH3
     rxn(273, {Sp::Hep, Sp::CH4}, {Sp::H2, Sp::He, Sp::CHp}, 1.0,
         0.0),  // He+ + CH4 -> H2 + He + CH+
-    rxn(274, {Sp::Hep, Sp::CH4}, {Sp::H2, Sp::He, Sp::CH2p}, 1.97584e+35,
+    rxn(274, {Sp::Hep, Sp::CH4}, {Sp::H2, Sp::He, Sp::CH2p}, 1.99744e+35,
         1.51537e-11),  // He+ + CH4 -> H2 + He + CH2+
-    rxn(275, {Sp::Hep, Sp::CH4}, {Sp::H, Sp::He, Sp::CH3p}, 5.03564e+35,
+    rxn(275, {Sp::Hep, Sp::CH4}, {Sp::H, Sp::He, Sp::CH3p}, 5.09069e+35,
         1.64441e-11),  // He+ + CH4 -> H + He + CH3+
     rxn(276, {Sp::Hep, Sp::CH4}, {Sp::He, Sp::CH4p}, 0.999845,
         1.91764e-11),  // He+ + CH4 -> He + CH4+
-    rxn(277, {Sp::Hep, Sp::OH}, {Sp::H, Sp::He, Sp::Op}, 5.00681e+35,
+    rxn(277, {Sp::Hep, Sp::OH}, {Sp::H, Sp::He, Sp::Op}, 5.06155e+35,
         1.05052e-11),  // He+ + OH -> H + He + O+
-    rxn(278, {Sp::Hep, Sp::H2O}, {Sp::Hp, Sp::He, Sp::OH}, 4.98427e+35,
+    rxn(278, {Sp::Hep, Sp::H2O}, {Sp::Hp, Sp::He, Sp::OH}, 5.03876e+35,
         9.43545e-12),  // He+ + H2O -> H+ + He + OH
-    rxn(279, {Sp::Hep, Sp::H2O}, {Sp::H, Sp::He, Sp::OHp}, 4.98043e+35,
+    rxn(279, {Sp::Hep, Sp::H2O}, {Sp::H, Sp::He, Sp::OHp}, 5.03488e+35,
         1.03681e-11),  // He+ + H2O -> H + He + OH+
     rxn(280, {Sp::Hep, Sp::H2O}, {Sp::He, Sp::H2Op}, 0.999839,
         1.91777e-11),  // He+ + H2O -> He + H2O+
-    rxn(281, {Sp::Hep, Sp::C2}, {Sp::He, Sp::C, Sp::Cp}, 3.14498e+34,
+    rxn(281, {Sp::Hep, Sp::C2}, {Sp::He, Sp::C, Sp::Cp}, 3.17936e+34,
         1.12485e-11),  // He+ + C2 -> He + C + C+
     rxn(282, {Sp::Hep, Sp::C2}, {Sp::He, Sp::C2p}, 0.999828,
         2.03305e-11),  // He+ + C2 -> He + C2+
-    rxn(283, {Sp::Hep, Sp::CO}, {Sp::He, Sp::Cp, Sp::O}, 2.57465e+34,
+    rxn(283, {Sp::Hep, Sp::CO}, {Sp::He, Sp::Cp, Sp::O}, 2.6028e+34,
         3.44869e-12),  // He+ + CO -> He + C+ + O
-    rxn(284, {Sp::Hep, Sp::HCO}, {Sp::H, Sp::He, Sp::COp}, 4.81711e+35,
+    rxn(284, {Sp::Hep, Sp::HCO}, {Sp::H, Sp::He, Sp::COp}, 4.86977e+35,
         1.59392e-11),  // He+ + HCO -> H + He + CO+
-    rxn(285, {Sp::Hep, Sp::HCO}, {Sp::He, Sp::CHp, Sp::O}, 2.40558e+34,
+    rxn(285, {Sp::Hep, Sp::HCO}, {Sp::He, Sp::CHp, Sp::O}, 2.43188e+34,
         9.0883e-12),  // He+ + HCO -> He + CH+ + O
     rxn(286, {Sp::Hep, Sp::HCO}, {Sp::HeHp, Sp::CO}, 0.752875,
         1.95059e-11),  // He+ + HCO -> HeH+ + CO
-    rxn(287, {Sp::Hep, Sp::H2CO}, {Sp::H2, Sp::He, Sp::COp}, 1.79266e+35,
+    rxn(287, {Sp::Hep, Sp::H2CO}, {Sp::H2, Sp::He, Sp::COp}, 1.81225e+35,
         1.70814e-11),  // He+ + H2CO -> H2 + He + CO+
-    rxn(288, {Sp::Hep, Sp::H2CO}, {Sp::H, Sp::He, Sp::HCOp}, 4.80838e+35,
+    rxn(288, {Sp::Hep, Sp::H2CO}, {Sp::H, Sp::He, Sp::HCOp}, 4.86095e+35,
         2.03178e-11),  // He+ + H2CO -> H + He + HCO+
-    rxn(289, {Sp::Hep, Sp::O2}, {Sp::He, Sp::O, Sp::Op}, 2.04366e+34,
+    rxn(289, {Sp::Hep, Sp::O2}, {Sp::He, Sp::O, Sp::Op}, 2.066e+34,
         9.37839e-12),  // He+ + O2 -> He + O + O+
     rxn(290, {Sp::Hep, Sp::O2}, {Sp::He, Sp::O2p}, 0.99982,
         2.00481e-11),  // He+ + O2 -> He + O2+
-    rxn(291, {Sp::Hep, Sp::CO2}, {Sp::He, Sp::C, Sp::O2p}, 1.79293e+34,
+    rxn(291, {Sp::Hep, Sp::CO2}, {Sp::He, Sp::C, Sp::O2p}, 1.81254e+34,
         1.71006e-12),  // He+ + CO2 -> He + C + O2+
-    rxn(292, {Sp::Hep, Sp::CO2}, {Sp::He, Sp::CO, Sp::Op}, 1.42323e+34,
+    rxn(292, {Sp::Hep, Sp::CO2}, {Sp::He, Sp::CO, Sp::Op}, 1.43879e+34,
         8.83807e-12),  // He+ + CO2 -> He + CO + O+
-    rxn(293, {Sp::Hep, Sp::CO2}, {Sp::He, Sp::O, Sp::COp}, 1.42319e+34,
+    rxn(293, {Sp::Hep, Sp::CO2}, {Sp::He, Sp::O, Sp::COp}, 1.43875e+34,
         8.20394e-12),  // He+ + CO2 -> He + O + CO+
-    rxn(294, {Sp::Hep, Sp::CO2}, {Sp::He, Sp::Cp, Sp::O2}, 1.79301e+34,
+    rxn(294, {Sp::Hep, Sp::CO2}, {Sp::He, Sp::Cp, Sp::O2}, 1.81261e+34,
         2.90837e-12),  // He+ + CO2 -> He + C+ + O2
-    rxn(295, {Sp::H, Sp::Cp}, {Sp::CHp, PHOTON}, 1.93927e-36,
+    rxn(295, {Sp::H, Sp::Cp}, {Sp::CHp, PHOTON}, 1.9183e-36,
         6.64079e-12),  // H + C+ -> CH+ + γ
-    rxn(296, {Sp::Cp, Sp::O}, {Sp::COp, PHOTON}, 3.88333e-35,
+    rxn(296, {Sp::Cp, Sp::O}, {Sp::COp, PHOTON}, 3.84134e-35,
         1.34917e-11),  // C+ + O -> CO+ + γ
     rxn(297, {Sp::Hm, Sp::Cp}, {Sp::H, Sp::C}, 1.00074,
         1.69383e-11),  // H- + C+ -> H + C
-    rxn(298, {Sp::H2, Sp::Cp}, {Sp::CH2p, PHOTON}, 4.90418e-36,
+    rxn(298, {Sp::H2, Sp::Cp}, {Sp::CH2p, PHOTON}, 4.85114e-36,
         6.82349e-12),  // H2 + C+ -> CH2+ + γ
     rxn(299, {Sp::CH, Sp::Cp}, {Sp::H, Sp::C2p}, 16.3933,
         3.52366e-12),  // CH + C+ -> H + C2+
@@ -724,7 +729,7 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         8.61421e-12),  // CH3+ + O -> H2 + HCO+
     rxn(339, {Sp::CH3p, Sp::O}, {Sp::H, Sp::H2COp}, 22.3936,
         3.06057e-12),  // CH3+ + O -> H + H2CO+
-    rxn(340, {Sp::H2, Sp::CH3p}, {Sp::CH5p, PHOTON}, 5.12508e-36,
+    rxn(340, {Sp::H2, Sp::CH3p}, {Sp::CH5p, PHOTON}, 5.06965e-36,
         2.93729e-12),  // H2 + CH3+ -> CH5+ + γ
     rxn(341, {Sp::CH3p, Sp::OH}, {Sp::H2, Sp::H2COp}, 8.67737,
         3.16592e-12),  // CH3+ + OH -> H2 + H2CO+
@@ -898,10 +903,10 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         8.70338e-13),  // O2 + H2O+ -> H2O + O2+
     rxn(426, {Sp::C, Sp::H3Op}, {Sp::H2, Sp::HCOp}, 7.71338,
         8.10365e-12),  // C + H3O+ -> H2 + HCO+
-    rxn(427, {Sp::Hm, Sp::H3Op}, {Sp::H, Sp::H2, Sp::OH}, 1.91247e+35,
-        8.20849e-12),  // H- + H3O+ -> H + H2 + OH
-    rxn(428, {Sp::Hm, Sp::H3Op}, {Sp::H2, Sp::H2O}, 0.383935,
-        1.63793e-11),  // H- + H3O+ -> H2 + H2O
+    rxn(427, {Sp::Hm, Sp::H3Op}, {Sp::H, Sp::H, Sp::H2O}, 5.01586e+35,
+        9.20464e-12),  // H- + H3O+ -> H + H + H2O
+    rxn(428, {Sp::Hm, Sp::HCOp}, {Sp::H, Sp::HCO}, 1.00078,
+        1.18344e-11),  // H- + HCO+ -> H + HCO (other channel: row 459)
     rxn(429, {Sp::CH, Sp::H3Op}, {Sp::CH2p, Sp::H2O}, 0.970206,
         7.06111e-13),  // CH + H3O+ -> CH2+ + H2O
     rxn(430, {Sp::CH2, Sp::H3Op}, {Sp::CH3p, Sp::H2O}, 0.977775,
@@ -962,8 +967,8 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         3.1077e-12),  // O2 + CO+ -> CO + O2+
     rxn(458, {Sp::C, Sp::HCOp}, {Sp::CHp, Sp::CO}, 0.934372,
         5.35706e-13),  // C + HCO+ -> CH+ + CO
-    rxn(459, {Sp::Hm, Sp::HCOp}, {Sp::H2, Sp::CO}, 0.373108,
-        1.80079e-11),  // H- + HCO+ -> H2 + CO
+    rxn(459, {Sp::Hm, Sp::HCOp}, {Sp::H, Sp::H, Sp::CO}, 4.87441e+35,
+        1.08332e-11),  // H- + HCO+ -> H + H + CO (other channel: row 428)
     rxn(460, {Sp::CH, Sp::HCOp}, {Sp::CH2p, Sp::CO}, 0.942846,
         2.3347e-12),  // CH + HCO+ -> CH2+ + CO
     rxn(461, {Sp::CH2, Sp::HCOp}, {Sp::CH3p, Sp::CO}, 0.950201,
@@ -1022,7 +1027,7 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         3.49005e-12),  // HCO + O2+ -> CO + O2H+
     rxn(488, {Sp::HCO, Sp::O2p}, {Sp::O2, Sp::HCOp}, 1.0,
         6.30221e-12),  // HCO + O2+ -> O2 + HCO+
-    rxn(489, {Sp::H2CO, Sp::O2p}, {Sp::H, Sp::O2, Sp::HCOp}, 4.80925e+35,
+    rxn(489, {Sp::H2CO, Sp::O2p}, {Sp::H, Sp::O2, Sp::HCOp}, 4.86182e+35,
         2.69738e-13),  // H2CO + O2+ -> H + O2 + HCO+
     rxn(490, {Sp::H2CO, Sp::O2p}, {Sp::O2, Sp::H2COp}, 1.0,
         1.89076e-12),  // H2CO + O2+ -> O2 + H2CO+
@@ -1058,79 +1063,79 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         2.50592e-12),  // H2O + HOCO+ -> CO2 + H3O+
     rxn(506, {Sp::CO, Sp::HOCOp}, {Sp::CO2, Sp::HCOp}, 0.981117,
         8.77329e-13),  // CO + HOCO+ -> CO2 + HCO+
-    rxn(507, {Sp::e, Sp::Cp}, {Sp::C, PHOTON}, 2.79004e-41,
+    rxn(507, {Sp::e, Sp::Cp}, {Sp::C, PHOTON}, 2.74918e-41,
         1.8147e-11),  // e- + C+ -> C + γ
-    rxn(508, {Sp::e, Sp::CHp}, {Sp::H, Sp::C}, 1.4387e-05,
+    rxn(508, {Sp::e, Sp::CHp}, {Sp::H, Sp::C}, 1.43313e-05,
         1.15062e-11),  // e- + CH+ -> H + C
-    rxn(509, {Sp::e, Sp::CH2p}, {Sp::H2, Sp::C}, 5.6891e-06,
+    rxn(509, {Sp::e, Sp::CH2p}, {Sp::H2, Sp::C}, 5.66708e-06,
         1.13235e-11),  // e- + CH2+ -> H2 + C
-    rxn(510, {Sp::e, Sp::CH2p}, {Sp::H, Sp::CH}, 1.42577e-05,
+    rxn(510, {Sp::e, Sp::CH2p}, {Sp::H, Sp::CH}, 1.42025e-05,
         9.70718e-12),  // e- + CH2+ -> H + CH
-    rxn(511, {Sp::e, Sp::CH3p}, {Sp::H, Sp::CH2}, 1.41474e-05,
+    rxn(511, {Sp::e, Sp::CH3p}, {Sp::H, Sp::CH2}, 1.40926e-05,
         8.18041e-12),  // e- + CH3+ -> H + CH2
-    rxn(512, {Sp::e, Sp::CH3p}, {Sp::H2, Sp::CH}, 5.5943e-06,
+    rxn(512, {Sp::e, Sp::CH3p}, {Sp::H2, Sp::CH}, 5.57265e-06,
         8.41677e-12),  // e- + CH3+ -> H2 + CH
-    rxn(513, {Sp::e, Sp::CH3p}, {Sp::H, Sp::H, Sp::CH}, 7.22954e+30,
+    rxn(513, {Sp::e, Sp::CH3p}, {Sp::H, Sp::H, Sp::CH}, 7.2803e+30,
         1.24212e-12),  // e- + CH3+ -> H + H + CH
-    rxn(514, {Sp::e, Sp::CH3p}, {Sp::CH3, PHOTON}, 2.79008e-41,
+    rxn(514, {Sp::e, Sp::CH3p}, {Sp::CH3, PHOTON}, 2.74922e-41,
         1.57647e-11),  // e- + CH3+ -> CH3 + γ
-    rxn(515, {Sp::e, Sp::Op}, {Sp::O, PHOTON}, 2.79009e-41,
+    rxn(515, {Sp::e, Sp::Op}, {Sp::O, PHOTON}, 2.74923e-41,
         2.18189e-11),  // e- + O+ -> O + γ
-    rxn(516, {Sp::e, Sp::CH4p}, {Sp::H, Sp::CH3}, 1.4052e-05,
+    rxn(516, {Sp::e, Sp::CH4p}, {Sp::H, Sp::CH3}, 1.39976e-05,
         1.30323e-11),  // e- + CH4+ -> H + CH3
-    rxn(517, {Sp::e, Sp::CH4p}, {Sp::H, Sp::H, Sp::CH2}, 7.1252e+30,
+    rxn(517, {Sp::e, Sp::CH4p}, {Sp::H, Sp::H, Sp::CH2}, 7.17522e+30,
         5.4481e-12),  // e- + CH4+ -> H + H + CH2
-    rxn(518, {Sp::e, Sp::OHp}, {Sp::H, Sp::O}, 1.39717e-05,
+    rxn(518, {Sp::e, Sp::OHp}, {Sp::H, Sp::O}, 1.39176e-05,
         1.37852e-11),  // e- + OH+ -> H + O
-    rxn(519, {Sp::e, Sp::CH5p}, {Sp::H, Sp::CH4}, 1.39688e-05,
+    rxn(519, {Sp::e, Sp::CH5p}, {Sp::H, Sp::CH4}, 1.39148e-05,
         1.28373e-11),  // e- + CH5+ -> H + CH4
-    rxn(520, {Sp::e, Sp::CH5p}, {Sp::H2, Sp::CH3}, 5.44397e-06,
+    rxn(520, {Sp::e, Sp::CH5p}, {Sp::H2, Sp::CH3}, 5.4229e-06,
         1.28274e-11),  // e- + CH5+ -> H2 + CH3
-    rxn(521, {Sp::e, Sp::H2Op}, {Sp::H, Sp::OH}, 1.38981e-05,
+    rxn(521, {Sp::e, Sp::H2Op}, {Sp::H, Sp::OH}, 1.38443e-05,
         1.20448e-11),  // e- + H2O+ -> H + OH
-    rxn(522, {Sp::e, Sp::H2Op}, {Sp::H2, Sp::O}, 5.38542e-06,
+    rxn(522, {Sp::e, Sp::H2Op}, {Sp::H2, Sp::O}, 5.36458e-06,
         1.21502e-11),  // e- + H2O+ -> H2 + O
-    rxn(523, {Sp::e, Sp::H3Op}, {Sp::H, Sp::H2O}, 1.38329e-05,
+    rxn(523, {Sp::e, Sp::H3Op}, {Sp::H, Sp::H2O}, 1.37794e-05,
         1.04133e-11),  // e- + H3O+ -> H + H2O
-    rxn(524, {Sp::e, Sp::H3Op}, {Sp::H, Sp::H, Sp::OH}, 6.89048e+30,
+    rxn(524, {Sp::e, Sp::H3Op}, {Sp::H, Sp::H, Sp::OH}, 6.93885e+30,
         2.24251e-12),  // e- + H3O+ -> H + H + OH
-    rxn(525, {Sp::e, Sp::C2p}, {Sp::C, Sp::C}, 8.77611e-07,
+    rxn(525, {Sp::e, Sp::C2p}, {Sp::C, Sp::C}, 8.74215e-07,
         9.06495e-12),  // e- + C2+ -> C + C
-    rxn(526, {Sp::e, Sp::COp}, {Sp::C, Sp::O}, 7.18465e-07,
+    rxn(526, {Sp::e, Sp::COp}, {Sp::C, Sp::O}, 7.15684e-07,
         4.6553e-12),  // e- + CO+ -> C + O
-    rxn(527, {Sp::e, Sp::HCOp}, {Sp::H, Sp::CO}, 1.34428e-05,
+    rxn(527, {Sp::e, Sp::HCOp}, {Sp::H, Sp::CO}, 1.33908e-05,
         1.20419e-11),  // e- + HCO+ -> H + CO
-    rxn(528, {Sp::e, Sp::H2COp}, {Sp::H, Sp::HCO}, 1.34185e-05,
+    rxn(528, {Sp::e, Sp::H2COp}, {Sp::H, Sp::HCO}, 1.33666e-05,
         1.14221e-11),  // e- + H2CO+ -> H + HCO
-    rxn(529, {Sp::e, Sp::H2COp}, {Sp::H, Sp::H, Sp::CO}, 6.46498e+30,
+    rxn(529, {Sp::e, Sp::H2COp}, {Sp::H, Sp::H, Sp::CO}, 6.51036e+30,
         1.04209e-11),  // e- + H2CO+ -> H + H + CO
-    rxn(530, {Sp::e, Sp::H2COp}, {Sp::H2CO, PHOTON}, 2.79015e-41,
+    rxn(530, {Sp::e, Sp::H2COp}, {Sp::H2CO, PHOTON}, 2.7493e-41,
         1.74545e-11),  // e- + H2CO+ -> H2CO + γ
-    rxn(531, {Sp::e, Sp::H2COHp}, {Sp::H, Sp::H2, Sp::CO}, 2.40184e+30,
+    rxn(531, {Sp::e, Sp::H2COHp}, {Sp::H, Sp::H2, Sp::CO}, 2.4187e+30,
         1.02253e-11),  // e- + H2COH+ -> H + H2 + CO
-    rxn(532, {Sp::e, Sp::H2COHp}, {Sp::H, Sp::H, Sp::HCO}, 6.44236e+30,
+    rxn(532, {Sp::e, Sp::H2COHp}, {Sp::H, Sp::H, Sp::HCO}, 6.48759e+30,
         4.05178e-12),  // e- + H2COH+ -> H + H + HCO
-    rxn(533, {Sp::e, Sp::H2COHp}, {Sp::H, Sp::H2CO}, 1.33958e-05,
+    rxn(533, {Sp::e, Sp::H2COHp}, {Sp::H, Sp::H2CO}, 1.3344e-05,
         1.00843e-11),  // e- + H2COH+ -> H + H2CO
-    rxn(534, {Sp::e, Sp::O2p}, {Sp::O, Sp::O}, 5.70303e-07,
+    rxn(534, {Sp::e, Sp::O2p}, {Sp::O, Sp::O}, 5.68095e-07,
         1.11492e-11),  // e- + O2+ -> O + O
-    rxn(535, {Sp::e, Sp::O2Hp}, {Sp::H, Sp::O2}, 1.33555e-05,
+    rxn(535, {Sp::e, Sp::O2Hp}, {Sp::H, Sp::O2}, 1.33038e-05,
         1.4854e-11),  // e- + O2H+ -> H + O2
-    rxn(536, {Sp::e, Sp::HOCOp}, {Sp::H, Sp::CO2}, 1.3189e-05,
+    rxn(536, {Sp::e, Sp::HOCOp}, {Sp::H, Sp::CO2}, 1.31379e-05,
         1.29192e-11),  // e- + HOCO+ -> H + CO2
-    rxn(537, {Sp::e, Sp::HOCOp}, {Sp::OH, Sp::CO}, 3.74907e-07,
+    rxn(537, {Sp::e, Sp::HOCOp}, {Sp::OH, Sp::CO}, 3.73456e-07,
         1.12521e-11),  // e- + HOCO+ -> OH + CO
-    rxn(538, {Sp::H2, Sp::C}, {Sp::CH2, PHOTON}, 4.90423e-36,
+    rxn(538, {Sp::H2, Sp::C}, {Sp::CH2, PHOTON}, 4.85119e-36,
         5.32199e-12),  // H2 + C -> CH2 + γ
     rxn(539, {Sp::CH3, Sp::OH}, {Sp::CH4, Sp::O}, 0.994279,
         1.15291e-13),  // CH3 + OH -> CH4 + O
-    rxn(540, {Sp::Hp, Sp::H2CO}, {Sp::H, Sp::H2, Sp::COp}, 1.79156e+35,
+    rxn(540, {Sp::Hp, Sp::H2CO}, {Sp::H, Sp::H2, Sp::COp}, 1.81114e+35,
         -5.2488e-13),  // H+ + H2CO -> H + H2 + CO+
     rxn(541, {Sp::Hep, Sp::C}, {Sp::He, Sp::Cp}, 0.999863,
         2.12464e-11),  // He+ + C -> He + C+
     rxn(542, {Sp::Hep, Sp::H2CO}, {Sp::He, Sp::H2COp}, 0.999821,
         2.19388e-11),  // He+ + H2CO -> He + H2CO+
-    rxn(543, {Sp::Hep, Sp::H2CO}, {Sp::He, Sp::CH2p, Sp::O}, 2.26391e+34,
+    rxn(543, {Sp::Hep, Sp::H2CO}, {Sp::He, Sp::CH2p, Sp::O}, 2.28866e+34,
         1.04132e-11),  // He+ + H2CO -> He + CH2+ + O
     rxn(601, {Sp::H, Sp::HCO}, {Sp::CH2, Sp::O}, 0.0470811,
         -6.30221e-12),  // H + HCO -> CH2 + O
@@ -1142,7 +1147,7 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         1.11125e-11),  // CH + O2 -> OH + CO
     rxn(605, {Sp::H, Sp::HCO}, {Sp::CH2, Sp::O}, 0.0470811,
         -6.30221e-12),  // H + HCO -> CH2 + O
-    rxn(606, {Sp::CH2, Sp::O2}, {Sp::H, Sp::H, Sp::CO2}, 1.46944e+37,
+    rxn(606, {Sp::CH2, Sp::O2}, {Sp::H, Sp::H, Sp::CO2}, 1.4855e+37,
         5.84134e-12),  // CH2 + O2 -> H + H + CO2
     rxn(607, {Sp::CH2, Sp::O2}, {Sp::H2, Sp::CO2}, 11.3707,
         1.3016e-11),  // CH2 + O2 -> H2 + CO2
@@ -1150,17 +1155,17 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         1.2345e-11),  // CH2 + O2 -> CO + H2O
     rxn(609, {Sp::CH3, Sp::CH3}, {Sp::CH2, Sp::CH4}, 1.00679,
         -3.99642e-13),  // CH3 + CH3 -> CH2 + CH4
-    rxn(610, {Sp::CH3, Sp::O}, {Sp::H, Sp::H2, Sp::CO}, 4.01523e+36,
+    rxn(610, {Sp::CH3, Sp::O}, {Sp::H, Sp::H2, Sp::CO}, 4.05913e+36,
         4.89143e-12),  // CH3 + O -> H + H2 + CO
     rxn(611, {Sp::CH3, Sp::OH}, {Sp::H2, Sp::H2CO}, 8.67761,
         4.85578e-12),  // CH3 + OH -> H2 + H2CO
     rxn(612, {Sp::CH3, Sp::O2}, {Sp::H2O, Sp::HCO}, 0.88252,
         5.76197e-12),  // CH3 + O2 -> H2O + HCO
-    rxn(613, {Sp::O, Sp::H2CO}, {Sp::H, Sp::OH, Sp::CO}, 4.62711e+35,
+    rxn(613, {Sp::O, Sp::H2CO}, {Sp::H, Sp::OH, Sp::CO}, 4.6777e+35,
         3.56518e-14),  // O + H2CO -> H + OH + CO
     rxn(614, {Sp::C2, Sp::O2}, {Sp::CO, Sp::CO}, 0.969611,
         1.74014e-11),  // C2 + O2 -> CO + CO
-    rxn(615, {Sp::HCO, Sp::HCO}, {Sp::H2, Sp::CO, Sp::CO}, 1.79623e+35,
+    rxn(615, {Sp::HCO, Sp::HCO}, {Sp::H2, Sp::CO, Sp::CO}, 1.81586e+35,
         5.17228e-12),  // HCO + HCO -> H2 + CO + CO
     rxn(616, {Sp::O2, Sp::HCO}, {Sp::OH, Sp::CO2}, 1.38156,
         6.60845e-12),  // O2 + HCO -> OH + CO2
@@ -1170,43 +1175,43 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         2.69952e-12),  // H3+ + O -> H + H2O+
     rxn(626, {Sp::CO, Sp::Op}, {Sp::O, Sp::COp}, 0.999978,
         -6.34127e-13),  // CO + O+ -> O + CO+
-    rxn(632, {Sp::e, Sp::CH2p}, {Sp::H, Sp::H, Sp::C}, 7.35205e+30,
+    rxn(632, {Sp::e, Sp::CH2p}, {Sp::H, Sp::H, Sp::C}, 7.40367e+30,
         4.14882e-12),  // e- + CH2+ -> H + H + C
-    rxn(633, {Sp::e, Sp::CH5p}, {Sp::H, Sp::H, Sp::CH3}, 7.03527e+30,
+    rxn(633, {Sp::e, Sp::CH5p}, {Sp::H, Sp::H, Sp::CH3}, 7.08465e+30,
         5.65271e-12),  // e- + CH5+ -> H + H + CH3
-    rxn(634, {Sp::e, Sp::CH5p}, {Sp::H, Sp::H2, Sp::CH2}, 2.76042e+30,
+    rxn(634, {Sp::e, Sp::CH5p}, {Sp::H, Sp::H2, Sp::CH2}, 2.7798e+30,
         5.24312e-12),  // e- + CH5+ -> H + H2 + CH2
-    rxn(635, {Sp::e, Sp::CH5p}, {Sp::H2, Sp::H2, Sp::CH}, 1.09155e+30,
+    rxn(635, {Sp::e, Sp::CH5p}, {Sp::H2, Sp::H2, Sp::CH}, 1.09922e+30,
         5.47948e-12),  // e- + CH5+ -> H2 + H2 + CH
-    rxn(636, {Sp::e, Sp::H2Op}, {Sp::H, Sp::H, Sp::O}, 6.95961e+30,
+    rxn(636, {Sp::e, Sp::H2Op}, {Sp::H, Sp::H, Sp::O}, 7.00847e+30,
         4.97552e-12),  // e- + H2O+ -> H + H + O
-    rxn(637, {Sp::e, Sp::H3Op}, {Sp::H, Sp::H2, Sp::O}, 2.67001e+30,
+    rxn(637, {Sp::e, Sp::H3Op}, {Sp::H, Sp::H2, Sp::O}, 2.68876e+30,
         2.34785e-12),  // e- + H3O+ -> H + H2 + O
-    rxn(638, {Sp::e, Sp::H3Op}, {Sp::H2, Sp::OH}, 5.33193e-06,
+    rxn(638, {Sp::e, Sp::H3Op}, {Sp::H2, Sp::OH}, 5.3113e-06,
         9.41717e-12),  // e- + H3O+ -> H2 + OH
-    rxn(640, {Sp::e, Sp::HOCOp}, {Sp::H, Sp::O, Sp::CO}, 1.87738e+29,
+    rxn(640, {Sp::e, Sp::HOCOp}, {Sp::H, Sp::O, Sp::CO}, 1.89056e+29,
         4.1828e-12),  // e- + HOCO+ -> H + O + CO
-    rxn(641, {Sp::Hp, Sp::He}, {Sp::HeHp, PHOTON}, 1.56169e-36,
+    rxn(641, {Sp::Hp, Sp::He}, {Sp::HeHp, PHOTON}, 1.5448e-36,
         2.90085e-12),  // H+ + He -> HeH+ + γ
-    rxn(642, {Sp::H, Sp::OH}, {Sp::H2O, PHOTON}, 2.00754e-36,
+    rxn(642, {Sp::H, Sp::OH}, {Sp::H2O, PHOTON}, 1.98583e-36,
         8.17078e-12),  // H + OH -> H2O + γ
-    rxn(643, {Sp::H2, Sp::CH}, {Sp::CH3, PHOTON}, 4.98735e-36,
+    rxn(643, {Sp::H2, Sp::CH}, {Sp::CH3, PHOTON}, 4.93342e-36,
         7.34789e-12),  // H2 + CH -> CH3 + γ
-    rxn(644, {Sp::C, Sp::Cp}, {Sp::C2p, PHOTON}, 3.17913e-35,
+    rxn(644, {Sp::C, Sp::Cp}, {Sp::C2p, PHOTON}, 3.14475e-35,
         9.08202e-12),  // C + C+ -> C2+ + γ
-    rxn(645, {Sp::C, Sp::Op}, {Sp::COp, PHOTON}, 3.8834e-35,
+    rxn(645, {Sp::C, Sp::Op}, {Sp::COp, PHOTON}, 3.84141e-35,
         1.71635e-11),  // C + O+ -> CO+ + γ
-    rxn(701, {Sp::e, Sp::Kp}, {Sp::K, PHOTON}, 2.79017e-41,
+    rxn(701, {Sp::e, Sp::Kp}, {Sp::K, PHOTON}, 2.74931e-41,
         6.95434e-12),  // e- + K+ -> K + γ
-    rxn(702, {Sp::H2, Sp::K}, {Sp::H2, Sp::e, Sp::Kp}, 3.58401e+40,
+    rxn(702, {Sp::H2, Sp::K}, {Sp::H2, Sp::e, Sp::Kp}, 3.63727e+40,
         -6.95434e-12),  // H2 + K -> H2 + e- + K+
-    rxn(703, {Sp::e, Sp::Nap}, {Sp::Na, PHOTON}, 2.79013e-41,
+    rxn(703, {Sp::e, Sp::Nap}, {Sp::Na, PHOTON}, 2.74927e-41,
         8.23461e-12),  // e- + Na+ -> Na + γ
     rxn(704, {Sp::Hp, Sp::Na}, {Sp::H, Sp::Nap}, 0.999217,
         1.35525e-11),  // H+ + Na -> H + Na+
     rxn(705, {Sp::Hm, Sp::Nap}, {Sp::H, Sp::Na}, 1.00077,
         7.02594e-12),  // H- + Na+ -> H + Na
-    rxn(706, {Sp::H3p, Sp::Na}, {Sp::H, Sp::H2, Sp::Nap}, 8.39186e+35,
+    rxn(706, {Sp::H3p, Sp::Na}, {Sp::H, Sp::H2, Sp::Nap}, 8.48361e+35,
         6.61509e-12),  // H3+ + Na -> H + H2 + Na+
     rxn(707, {Sp::Cp, Sp::Na}, {Sp::C, Sp::Nap}, 0.999967,
         9.91236e-12),  // C+ + Na -> C + Na+
@@ -1218,25 +1223,25 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         1.11107e-11),  // O2+ + Na -> O2 + Na+
     rxn(711, {Sp::H2Op, Sp::Na}, {Sp::H2O, Sp::Nap}, 0.999991,
         1.1981e-11),  // H2O+ + Na -> H2O + Na+
-    rxn(712, {Sp::H3Op, Sp::Na}, {Sp::H, Sp::H2O, Sp::Nap}, 4.95781e+35,
+    rxn(712, {Sp::H3Op, Sp::Na}, {Sp::H, Sp::H2O, Sp::Nap}, 5.01201e+35,
         2.17868e-12),  // H3O+ + Na -> H + H2O + Na+
     rxn(713, {Sp::HCOp, Sp::Na}, {Sp::HCO, Sp::Nap}, 1.00001,
         4.80846e-12),  // HCO+ + Na -> HCO + Na+
     rxn(714, {Sp::H2COp, Sp::Na}, {Sp::H2CO, Sp::Nap}, 1.00001,
         9.21991e-12),  // H2CO+ + Na -> H2CO + Na+
-    rxn(715, {Sp::H2COHp, Sp::Na}, {Sp::H, Sp::H2CO, Sp::Nap}, 4.80115e+35,
+    rxn(715, {Sp::H2COHp, Sp::Na}, {Sp::H, Sp::H2CO, Sp::Nap}, 4.85364e+35,
         1.84964e-12),  // H2COH+ + Na -> H + H2CO + Na+
     rxn(716, {Sp::Na, Sp::Mgp}, {Sp::Nap, Sp::Mg}, 1.0,
         4.01601e-12),  // Na + Mg+ -> Na+ + Mg
-    rxn(717, {Sp::H2, Sp::Na}, {Sp::H2, Sp::e, Sp::Nap}, 3.58406e+40,
+    rxn(717, {Sp::H2, Sp::Na}, {Sp::H2, Sp::e, Sp::Nap}, 3.63732e+40,
         -8.23461e-12),  // H2 + Na -> H2 + e- + Na+
-    rxn(718, {Sp::e, Sp::Mgp}, {Sp::Mg, PHOTON}, 2.79014e-41,
+    rxn(718, {Sp::e, Sp::Mgp}, {Sp::Mg, PHOTON}, 2.74928e-41,
         1.22506e-11),  // e- + Mg+ -> Mg + γ
     rxn(719, {Sp::Hp, Sp::Mg}, {Sp::H, Sp::Mgp}, 0.999215,
         9.53648e-12),  // H+ + Mg -> H + Mg+
     rxn(720, {Sp::Hm, Sp::Mgp}, {Sp::H, Sp::Mg}, 1.00077,
         1.1042e-11),  // H- + Mg+ -> H + Mg
-    rxn(721, {Sp::H3p, Sp::Mg}, {Sp::H, Sp::H2, Sp::Mgp}, 8.39184e+35,
+    rxn(721, {Sp::H3p, Sp::Mg}, {Sp::H, Sp::H2, Sp::Mgp}, 8.48359e+35,
         2.59908e-12),  // H3+ + Mg -> H + H2 + Mg+
     rxn(722, {Sp::Cp, Sp::Mg}, {Sp::C, Sp::Mgp}, 0.999965,
         5.89634e-12),  // C+ + Mg -> C + Mg+
@@ -1244,77 +1249,77 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
         4.8139e-12),  // CH+ + Mg -> CH + Mg+
     rxn(724, {Sp::CH3p, Sp::Mg}, {Sp::CH3, Sp::Mgp}, 0.999979,
         3.51403e-12),  // CH3+ + Mg -> CH3 + Mg+
-    rxn(725, {Sp::CH5p, Sp::Mg}, {Sp::H, Sp::CH4, Sp::Mgp}, 5.00651e+35,
+    rxn(725, {Sp::CH5p, Sp::Mg}, {Sp::H, Sp::CH4, Sp::Mgp}, 5.06124e+35,
         5.86685e-13),  // CH5+ + Mg -> H + CH4 + Mg+
     rxn(726, {Sp::O2p, Sp::Mg}, {Sp::O2, Sp::Mgp}, 1.00001,
         7.09465e-12),  // O2+ + Mg -> O2 + Mg+
     rxn(727, {Sp::H2Op, Sp::Mg}, {Sp::H2O, Sp::Mgp}, 0.999989,
         7.96499e-12),  // H2O+ + Mg -> H2O + Mg+
-    rxn(728, {Sp::H3Op, Sp::Mg}, {Sp::H, Sp::H2O, Sp::Mgp}, 4.9578e+35,
+    rxn(728, {Sp::H3Op, Sp::Mg}, {Sp::H, Sp::H2O, Sp::Mgp}, 5.012e+35,
         -1.83734e-12),  // H3O+ + Mg -> H + H2O + Mg+
     rxn(729, {Sp::HCOp, Sp::Mg}, {Sp::HCO, Sp::Mgp}, 1.00001,
         7.92442e-13),  // HCO+ + Mg -> HCO + Mg+
     rxn(730, {Sp::H2COp, Sp::Mg}, {Sp::H2CO, Sp::Mgp}, 1.00001,
         5.2039e-12),  // H2CO+ + Mg -> H2CO + Mg+
-    rxn(801, {Sp::e, Sp::Lip}, {Sp::Li, PHOTON}, 2.78963e-41,
+    rxn(801, {Sp::e, Sp::Lip}, {Sp::Li, PHOTON}, 2.74905e-41,
         8.63849e-12),  // e- + Li+ -> Li + γ
-    rxn(802, {Sp::Hm, Sp::Lip}, {Sp::H, Sp::Li}, 1.00059,
+    rxn(802, {Sp::Hm, Sp::Lip}, {Sp::H, Sp::Li}, 1.00068,
         7.42982e-12),  // H- + Li+ -> H + Li
-    rxn(803, {Sp::Hp, Sp::Lim}, {Sp::H, Sp::Li}, 0.999397,
+    rxn(803, {Sp::Hp, Sp::Lim}, {Sp::H, Sp::Li}, 0.9993,
         2.0797e-11),  // H+ + Li- -> H + Li
-    rxn(804, {Sp::e, Sp::Li}, {Sp::Lim, PHOTON}, 2.78963e-41,
+    rxn(804, {Sp::e, Sp::Li}, {Sp::Lim, PHOTON}, 2.74905e-41,
         9.90146e-13),  // e- + Li -> Li- + γ
-    rxn(805, {Sp::Hp, Sp::Li}, {Sp::H, Sp::Lip}, 0.999397,
+    rxn(805, {Sp::Hp, Sp::Li}, {Sp::H, Sp::Lip}, 0.9993,
         1.31486e-11),  // H+ + Li -> H + Li+
-    rxn(806, {Sp::Hp, Sp::Li}, {Sp::H, Sp::Lip, PHOTON}, 0.999397,
+    rxn(806, {Sp::Hp, Sp::Li}, {Sp::H, Sp::Lip, PHOTON}, 0.9993,
         1.31486e-11),  // H+ + Li -> H + Li+ + γ
-    rxn(807, {Sp::Hm, Sp::Li}, {Sp::e, Sp::LiH}, 64054.6,
+    rxn(807, {Sp::Hm, Sp::Li}, {Sp::e, Sp::LiH}, 64305.5,
         2.6598e-12),  // H- + Li -> e- + LiH
-    rxn(808, {Sp::H, Sp::Lim}, {Sp::e, Sp::LiH}, 64017.0,
+    rxn(808, {Sp::H, Sp::Lim}, {Sp::e, Sp::LiH}, 64261.5,
         2.87833e-12),  // H + Li- -> e- + LiH
-    rxn(809, {Sp::H, Sp::LiHp}, {Sp::Hp, Sp::LiH}, 1.00082,
+    rxn(809, {Sp::H, Sp::LiHp}, {Sp::Hp, Sp::LiH}, 1.00072,
         -9.5123e-12),  // H + LiH+ -> H+ + LiH
-    rxn(810, {Sp::Hp, Sp::LiH}, {Sp::H, Sp::LiHp}, 0.999182,
+    rxn(810, {Sp::Hp, Sp::LiH}, {Sp::H, Sp::LiHp}, 0.999285,
         9.5123e-12),  // H+ + LiH -> H + LiH+
-    rxn(811, {Sp::H, Sp::LiH}, {Sp::H2, Sp::Li}, 0.433305,
+    rxn(811, {Sp::H, Sp::LiH}, {Sp::H2, Sp::Li}, 0.433291,
         3.30618e-12),  // H + LiH -> H2 + Li
-    rxn(812, {Sp::H, Sp::Lip}, {Sp::LiHp, PHOTON}, 1.78545e-36,
+    rxn(812, {Sp::H, Sp::Lip}, {Sp::LiHp, PHOTON}, 1.76655e-36,
         2.3216e-13),  // H + Li+ -> LiH+ + γ
-    rxn(813, {Sp::Hp, Sp::Li}, {Sp::LiHp, PHOTON}, 1.78437e-36,
+    rxn(813, {Sp::Hp, Sp::Li}, {Sp::LiHp, PHOTON}, 1.76532e-36,
         1.33808e-11),  // H+ + Li -> LiH+ + γ
-    rxn(814, {Sp::Hp, Sp::LiH}, {Sp::H2, Sp::Lip}, 0.433044,
+    rxn(814, {Sp::Hp, Sp::LiH}, {Sp::H2, Sp::Lip}, 0.432988,
         1.64548e-11),  // H+ + LiH -> H2 + Li+
-    rxn(815, {Sp::e, Sp::LiHp}, {Sp::H, Sp::Li}, 1.56242e-05,
+    rxn(815, {Sp::e, Sp::LiHp}, {Sp::H, Sp::Li}, 1.55616e-05,
         8.40633e-12),  // e- + LiH+ -> H + Li
-    rxn(816, {Sp::H, Sp::LiHp}, {Sp::H2p, Sp::Li}, 0.433483,
+    rxn(816, {Sp::H, Sp::LiHp}, {Sp::H2p, Sp::Li}, 0.433424,
         -9.13389e-12),  // H + LiH+ -> H2+ + Li
-    rxn(817, {Sp::H, Sp::LiHp}, {Sp::H2, Sp::Lip}, 0.433399,
+    rxn(817, {Sp::H, Sp::LiHp}, {Sp::H2, Sp::Lip}, 0.433298,
         6.9425e-12),  // H + LiH+ -> H2 + Li+
-    rxn(818, {Sp::H, Sp::Li}, {Sp::LiH, PHOTON}, 1.78583e-36,
+    rxn(818, {Sp::H, Sp::Li}, {Sp::LiH, PHOTON}, 1.76658e-36,
         3.86847e-12),  // H + Li -> LiH + γ
-    rxn(819, {Sp::H2p, Sp::Li}, {Sp::Hp, Sp::LiH}, 2.30879,
+    rxn(819, {Sp::H2p, Sp::Li}, {Sp::Hp, Sp::LiH}, 2.30886,
         -3.78404e-13),  // H2+ + Li -> H+ + LiH
-    rxn(820, {Sp::Hp, Sp::LiH}, {Sp::H2p, Sp::Li}, 0.433128,
+    rxn(820, {Sp::Hp, Sp::LiH}, {Sp::H2p, Sp::Li}, 0.433114,
         3.78404e-13),  // H+ + LiH -> H2+ + Li
-    rxn(821, {Sp::e, Sp::Lipp}, {Sp::Lip, PHOTON}, 2.79023e-41,
+    rxn(821, {Sp::e, Sp::Lipp}, {Sp::Lip, PHOTON}, 2.74905e-41,
         1.21191e-10),  // e- + Li++ -> Li+ + γ
-    rxn(822, {Sp::e, Sp::Lippp}, {Sp::Lipp, PHOTON}, 2.79023e-41,
+    rxn(822, {Sp::e, Sp::Lippp}, {Sp::Lipp, PHOTON}, 2.74905e-41,
         1.96196e-10),  // e- + Li+++ -> Li++ + γ
-    rxn(823, {Sp::Dm, Sp::Lip}, {Sp::D, Sp::Li}, 1.00019,
+    rxn(823, {Sp::Dm, Sp::Lip}, {Sp::D, Sp::Li}, 1.00029,
         7.4294e-12),  // D- + Li+ -> D + Li
-    rxn(824, {Sp::Dp, Sp::Lim}, {Sp::D, Sp::Li}, 0.999806,
+    rxn(824, {Sp::Dp, Sp::Lim}, {Sp::D, Sp::Li}, 0.999709,
         2.08029e-11),  // D+ + Li- -> D + Li
-    rxn(825, {Sp::e, Sp::Li}, {Sp::e, Sp::e, Sp::Lip}, 3.58471e+40,
+    rxn(825, {Sp::e, Sp::Li}, {Sp::e, Sp::e, Sp::Lip}, 3.63763e+40,
         -8.63849e-12),  // e- + Li -> e- + e- + Li+
-    rxn(826, {Sp::e, Sp::Lip}, {Sp::e, Sp::e, Sp::Lipp}, 3.58393e+40,
+    rxn(826, {Sp::e, Sp::Lip}, {Sp::e, Sp::e, Sp::Lipp}, 3.63763e+40,
         -1.21191e-10),  // e- + Li+ -> e- + e- + Li++
-    rxn(827, {Sp::e, Sp::Lipp}, {Sp::e, Sp::e, Sp::Lippp}, 3.58393e+40,
+    rxn(827, {Sp::e, Sp::Lipp}, {Sp::e, Sp::e, Sp::Lippp}, 3.63763e+40,
         -1.96196e-10),  // e- + Li++ -> e- + e- + Li+++
-    rxn(828, {Sp::H, Sp::H, Sp::Li}, {Sp::H, Sp::LiH}, 1.78583e-36,
+    rxn(828, {Sp::H, Sp::H, Sp::Li}, {Sp::H, Sp::LiH}, 1.76658e-36,
         3.86847e-12),  // H + H + Li -> H + LiH
-    rxn(829, {Sp::H, Sp::H2, Sp::Li}, {Sp::H2, Sp::LiH}, 1.78583e-36,
+    rxn(829, {Sp::H, Sp::H2, Sp::Li}, {Sp::H2, Sp::LiH}, 1.76658e-36,
         3.86847e-12),  // H + H2 + Li -> H2 + LiH
-    rxn(830, {Sp::H2, Sp::Li}, {Sp::H2, Sp::e, Sp::Lip}, 3.58471e+40,
+    rxn(830, {Sp::H2, Sp::Li}, {Sp::H2, Sp::e, Sp::Lip}, 3.63763e+40,
         -8.63849e-12),  // H2 + Li -> H2 + e- + Li+
     rxn(544, {Sp::H, CR}, {Sp::e, Sp::Hp}, 0.0, 0.0),    // H + CR -> e- + H+
     rxn(545, {Sp::He, CR}, {Sp::e, Sp::Hep}, 0.0, 0.0),  // He + CR -> e- + He+
@@ -1655,79 +1660,79 @@ inline constexpr std::array<Reaction, 821> kReactions = {{
 
 // High-density Saha-equilibrium reactions (53 rows).
 inline constexpr std::array<SahaReaction, 53> kSaha = {{
-    saha_rxn(2, {Sp::e, Sp::Hp}, {Sp::H, PHOTON}, 2.78795e-41,
+    saha_rxn(2, {Sp::e, Sp::Hp}, {Sp::H, PHOTON}, 2.74712e-41,
              2.17871e-11),  // e- + H+ -> H + γ
-    saha_rxn(4, {Sp::e, Sp::Hep}, {Sp::He, PHOTON}, 2.78965e-41,
+    saha_rxn(4, {Sp::e, Sp::Hep}, {Sp::He, PHOTON}, 2.74881e-41,
              3.93933e-11),  // e- + He+ -> He + γ
-    saha_rxn(6, {Sp::e, Sp::Hepp}, {Sp::Hep, PHOTON}, 2.78809e-41,
+    saha_rxn(6, {Sp::e, Sp::Hepp}, {Sp::Hep, PHOTON}, 2.74882e-41,
              8.71859e-11),  // e- + He++ -> He+ + γ
-    saha_rxn(7, {Sp::H, Sp::e}, {Sp::Hm, PHOTON}, 2.78799e-41,
+    saha_rxn(7, {Sp::H, Sp::e}, {Sp::Hm, PHOTON}, 2.74716e-41,
              1.20867e-12),  // H + e- -> H- + γ
-    saha_rxn(9, {Sp::H, Sp::Hp}, {Sp::H2p, PHOTON}, 7.73495e-37,
+    saha_rxn(9, {Sp::H, Sp::Hp}, {Sp::H2p, PHOTON}, 7.6513e-37,
              4.24688e-12),  // H + H+ -> H2+ + γ
-    saha_rxn(51, {Sp::e, Sp::Dp}, {Sp::D, PHOTON}, 2.78909e-41,
+    saha_rxn(51, {Sp::e, Sp::Dp}, {Sp::D, PHOTON}, 2.74825e-41,
              2.1793e-11),  // e- + D+ -> D + γ
-    saha_rxn(54, {Sp::H, Sp::D}, {Sp::HD, PHOTON}, 1.19083e-36,
+    saha_rxn(54, {Sp::H, Sp::D}, {Sp::HD, PHOTON}, 1.17801e-36,
              7.23181e-12),  // H + D -> HD + γ
-    saha_rxn(60, {Sp::Hp, Sp::D}, {Sp::HDp, PHOTON}, 1.19018e-36,
+    saha_rxn(60, {Sp::Hp, Sp::D}, {Sp::HDp, PHOTON}, 1.17737e-36,
              4.27406e-12),  // H+ + D -> HD+ + γ
-    saha_rxn(63, {Sp::e, Sp::D}, {Sp::Dm, PHOTON}, 2.78909e-41,
+    saha_rxn(63, {Sp::e, Sp::D}, {Sp::Dm, PHOTON}, 2.74825e-41,
              1.20909e-12),  // e- + D -> D- + γ
-    saha_rxn(185, {Sp::H, Sp::C}, {Sp::CH, PHOTON}, 1.93928e-36,
+    saha_rxn(185, {Sp::H, Sp::C}, {Sp::CH, PHOTON}, 1.91831e-36,
              5.55836e-12),  // H + C -> CH + γ
-    saha_rxn(186, {Sp::C, Sp::C}, {Sp::C2, PHOTON}, 3.17924e-35,
+    saha_rxn(186, {Sp::C, Sp::C}, {Sp::C2, PHOTON}, 3.14485e-35,
              9.99787e-12),  // C + C -> C2 + γ
-    saha_rxn(187, {Sp::C, Sp::O}, {Sp::CO, PHOTON}, 3.88349e-35,
+    saha_rxn(187, {Sp::C, Sp::O}, {Sp::CO, PHOTON}, 3.84149e-35,
              1.77977e-11),  // C + O -> CO + γ
-    saha_rxn(193, {Sp::H, Sp::O}, {Sp::OH, PHOTON}, 1.99697e-36,
+    saha_rxn(193, {Sp::H, Sp::O}, {Sp::OH, PHOTON}, 1.97537e-36,
              7.06931e-12),  // H + O -> OH + γ
-    saha_rxn(194, {Sp::O, Sp::O}, {Sp::O2, PHOTON}, 4.89242e-35,
+    saha_rxn(194, {Sp::O, Sp::O}, {Sp::O2, PHOTON}, 4.83951e-35,
              8.19609e-12),  // O + O -> O2 + γ
-    saha_rxn(295, {Sp::H, Sp::Cp}, {Sp::CHp, PHOTON}, 1.93927e-36,
+    saha_rxn(295, {Sp::H, Sp::Cp}, {Sp::CHp, PHOTON}, 1.9183e-36,
              6.64079e-12),  // H + C+ -> CH+ + γ
-    saha_rxn(298, {Sp::H2, Sp::Cp}, {Sp::CH2p, PHOTON}, 4.90418e-36,
+    saha_rxn(298, {Sp::H2, Sp::Cp}, {Sp::CH2p, PHOTON}, 4.85114e-36,
              6.82349e-12),  // H2 + C+ -> CH2+ + γ
-    saha_rxn(340, {Sp::H2, Sp::CH3p}, {Sp::CH5p, PHOTON}, 5.12508e-36,
+    saha_rxn(340, {Sp::H2, Sp::CH3p}, {Sp::CH5p, PHOTON}, 5.06965e-36,
              2.93729e-12),  // H2 + CH3+ -> CH5+ + γ
-    saha_rxn(507, {Sp::e, Sp::Cp}, {Sp::C, PHOTON}, 2.79004e-41,
+    saha_rxn(507, {Sp::e, Sp::Cp}, {Sp::C, PHOTON}, 2.74918e-41,
              1.8147e-11),  // e- + C+ -> C + γ
-    saha_rxn(514, {Sp::e, Sp::CH3p}, {Sp::CH3, PHOTON}, 2.79008e-41,
+    saha_rxn(514, {Sp::e, Sp::CH3p}, {Sp::CH3, PHOTON}, 2.74922e-41,
              1.57647e-11),  // e- + CH3+ -> CH3 + γ
-    saha_rxn(515, {Sp::e, Sp::Op}, {Sp::O, PHOTON}, 2.79009e-41,
+    saha_rxn(515, {Sp::e, Sp::Op}, {Sp::O, PHOTON}, 2.74923e-41,
              2.18189e-11),  // e- + O+ -> O + γ
-    saha_rxn(530, {Sp::e, Sp::H2COp}, {Sp::H2CO, PHOTON}, 2.79015e-41,
+    saha_rxn(530, {Sp::e, Sp::H2COp}, {Sp::H2CO, PHOTON}, 2.7493e-41,
              1.74545e-11),  // e- + H2CO+ -> H2CO + γ
-    saha_rxn(538, {Sp::H2, Sp::C}, {Sp::CH2, PHOTON}, 4.90423e-36,
+    saha_rxn(538, {Sp::H2, Sp::C}, {Sp::CH2, PHOTON}, 4.85119e-36,
              5.32199e-12),  // H2 + C -> CH2 + γ
-    saha_rxn(641, {Sp::Hp, Sp::He}, {Sp::HeHp, PHOTON}, 1.56169e-36,
+    saha_rxn(641, {Sp::Hp, Sp::He}, {Sp::HeHp, PHOTON}, 1.5448e-36,
              2.90085e-12),  // H+ + He -> HeH+ + γ
-    saha_rxn(642, {Sp::H, Sp::OH}, {Sp::H2O, PHOTON}, 2.00754e-36,
+    saha_rxn(642, {Sp::H, Sp::OH}, {Sp::H2O, PHOTON}, 1.98583e-36,
              8.17078e-12),  // H + OH -> H2O + γ
-    saha_rxn(643, {Sp::H2, Sp::CH}, {Sp::CH3, PHOTON}, 4.98735e-36,
+    saha_rxn(643, {Sp::H2, Sp::CH}, {Sp::CH3, PHOTON}, 4.93342e-36,
              7.34789e-12),  // H2 + CH -> CH3 + γ
-    saha_rxn(644, {Sp::C, Sp::Cp}, {Sp::C2p, PHOTON}, 3.17913e-35,
+    saha_rxn(644, {Sp::C, Sp::Cp}, {Sp::C2p, PHOTON}, 3.14475e-35,
              9.08202e-12),  // C + C+ -> C2+ + γ
-    saha_rxn(645, {Sp::C, Sp::Op}, {Sp::COp, PHOTON}, 3.8834e-35,
+    saha_rxn(645, {Sp::C, Sp::Op}, {Sp::COp, PHOTON}, 3.84141e-35,
              1.71635e-11),  // C + O+ -> CO+ + γ
-    saha_rxn(701, {Sp::e, Sp::Kp}, {Sp::K, PHOTON}, 2.79017e-41,
+    saha_rxn(701, {Sp::e, Sp::Kp}, {Sp::K, PHOTON}, 2.74931e-41,
              6.95434e-12),  // e- + K+ -> K + γ
-    saha_rxn(703, {Sp::e, Sp::Nap}, {Sp::Na, PHOTON}, 2.79013e-41,
+    saha_rxn(703, {Sp::e, Sp::Nap}, {Sp::Na, PHOTON}, 2.74927e-41,
              8.23461e-12),  // e- + Na+ -> Na + γ
-    saha_rxn(718, {Sp::e, Sp::Mgp}, {Sp::Mg, PHOTON}, 2.79014e-41,
+    saha_rxn(718, {Sp::e, Sp::Mgp}, {Sp::Mg, PHOTON}, 2.74928e-41,
              1.22506e-11),  // e- + Mg+ -> Mg + γ
-    saha_rxn(801, {Sp::e, Sp::Lip}, {Sp::Li, PHOTON}, 2.78963e-41,
+    saha_rxn(801, {Sp::e, Sp::Lip}, {Sp::Li, PHOTON}, 2.74905e-41,
              8.63849e-12),  // e- + Li+ -> Li + γ
-    saha_rxn(804, {Sp::e, Sp::Li}, {Sp::Lim, PHOTON}, 2.78963e-41,
+    saha_rxn(804, {Sp::e, Sp::Li}, {Sp::Lim, PHOTON}, 2.74905e-41,
              9.90146e-13),  // e- + Li -> Li- + γ
-    saha_rxn(813, {Sp::Hp, Sp::Li}, {Sp::LiHp, PHOTON}, 1.78437e-36,
+    saha_rxn(813, {Sp::Hp, Sp::Li}, {Sp::LiHp, PHOTON}, 1.76532e-36,
              1.33808e-11),  // H+ + Li -> LiH+ + γ
-    saha_rxn(818, {Sp::H, Sp::Li}, {Sp::LiH, PHOTON}, 1.78583e-36,
+    saha_rxn(818, {Sp::H, Sp::Li}, {Sp::LiH, PHOTON}, 1.76658e-36,
              3.86847e-12),  // H + Li -> LiH + γ
-    saha_rxn(821, {Sp::e, Sp::Lipp}, {Sp::Lip, PHOTON}, 2.79023e-41,
+    saha_rxn(821, {Sp::e, Sp::Lipp}, {Sp::Lip, PHOTON}, 2.74905e-41,
              1.21191e-10),  // e- + Li++ -> Li+ + γ
-    saha_rxn(822, {Sp::e, Sp::Lippp}, {Sp::Lipp, PHOTON}, 2.79023e-41,
+    saha_rxn(822, {Sp::e, Sp::Lippp}, {Sp::Lipp, PHOTON}, 2.74905e-41,
              1.96196e-10),  // e- + Li+++ -> Li++ + γ
-    saha_rxn(8, {Sp::H, Sp::Hm}, {Sp::H2, Sp::e}, 27755.2,
+    saha_rxn(8, {Sp::H, Sp::Hm}, {Sp::H2, Sp::e}, 27863.0,
              5.96598e-12),  // H + H- -> H2 + e-
     saha_rxn(26, {Sp::H2, Sp::H2p}, {Sp::H, Sp::H3p}, 1.53938,
              2.69052e-12),  // H2 + H2+ -> H + H3+
@@ -1743,21 +1748,21 @@ inline constexpr std::array<SahaReaction, 53> kSaha = {{
              7.73522e-12),  // O + HCO -> H + CO2
     saha_rxn(213, {Sp::Hp, Sp::CH4}, {Sp::H, Sp::CH4p}, 0.999233,
              1.57016e-12),  // H+ + CH4 -> H + CH4+
-    saha_rxn(518, {Sp::e, Sp::OHp}, {Sp::H, Sp::O}, 1.39717e-05,
+    saha_rxn(518, {Sp::e, Sp::OHp}, {Sp::H, Sp::O}, 1.39176e-05,
              1.37852e-11),  // e- + OH+ -> H + O
-    saha_rxn(521, {Sp::e, Sp::H2Op}, {Sp::H, Sp::OH}, 1.38981e-05,
+    saha_rxn(521, {Sp::e, Sp::H2Op}, {Sp::H, Sp::OH}, 1.38443e-05,
              1.20448e-11),  // e- + H2O+ -> H + OH
-    saha_rxn(523, {Sp::e, Sp::H3Op}, {Sp::H, Sp::H2O}, 1.38329e-05,
+    saha_rxn(523, {Sp::e, Sp::H3Op}, {Sp::H, Sp::H2O}, 1.37794e-05,
              1.04133e-11),  // e- + H3O+ -> H + H2O
-    saha_rxn(527, {Sp::e, Sp::HCOp}, {Sp::H, Sp::CO}, 1.34428e-05,
+    saha_rxn(527, {Sp::e, Sp::HCOp}, {Sp::H, Sp::CO}, 1.33908e-05,
              1.20419e-11),  // e- + HCO+ -> H + CO
-    saha_rxn(533, {Sp::e, Sp::H2COHp}, {Sp::H, Sp::H2CO}, 1.33958e-05,
+    saha_rxn(533, {Sp::e, Sp::H2COHp}, {Sp::H, Sp::H2CO}, 1.3344e-05,
              1.00843e-11),  // e- + H2COH+ -> H + H2CO
-    saha_rxn(534, {Sp::e, Sp::O2p}, {Sp::O, Sp::O}, 5.70303e-07,
+    saha_rxn(534, {Sp::e, Sp::O2p}, {Sp::O, Sp::O}, 5.68095e-07,
              1.11492e-11),  // e- + O2+ -> O + O
-    saha_rxn(535, {Sp::e, Sp::O2Hp}, {Sp::H, Sp::O2}, 1.33555e-05,
+    saha_rxn(535, {Sp::e, Sp::O2Hp}, {Sp::H, Sp::O2}, 1.33038e-05,
              1.4854e-11),  // e- + O2H+ -> H + O2
-    saha_rxn(536, {Sp::e, Sp::HOCOp}, {Sp::H, Sp::CO2}, 1.3189e-05,
+    saha_rxn(536, {Sp::e, Sp::HOCOp}, {Sp::H, Sp::CO2}, 1.31379e-05,
              1.29192e-11),  // e- + HOCO+ -> H + CO2
     saha_rxn(602, {Sp::H, Sp::H2O2}, {Sp::OH, Sp::H2O}, 0.0374399,
              4.78179e-12),  // H + H2O2 -> OH + H2O

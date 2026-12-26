@@ -26,8 +26,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 
 #include "kinetics/reaction_index.h"
+#include "core/exp_range.h"
 #include "core/state.h"
 #include "kinetics/rates.h"
 
@@ -50,41 +52,54 @@ namespace arche {
 namespace ratelaw {
 namespace prim {
 
-// Collisional ionisation fits (r0, r2, r4) below the temperature T* at which the fit's
-// Arrhenius prefactor p(T) = k(T) exp(dE/kT) is smallest. Below T* the 8th-order
-// polynomials in ln T_eV make p rise without bound -- by 1e17 (H), 1e28 (He) and 1e112
-// (He+) at 1000 K -- and the reverse three-body recombination built from them by detailed
-// balance, k_rev = k exp(+dE/kT) ..., inherits the same factor (5e83 cm^6 s^-1 for He++ at
-// 1000 K), far outside double precision for any implicit solve. Below T* the prefactor is
-// held at p(T*): k(T) = k(T*) exp(-dE/k (1/T - 1/T*)). T* is where dp/dT = 0, so k is
-// continuous in value and in d ln k / dT there; at and above T* the fit is evaluated
-// unchanged. dE is the reaction's |delE| in the reaction table (reactions.h), so the
-// exponential cancels in the detailed-balance reverse. The 1000 K gate still applies.
+// Endothermic fits held at their threshold below a temperature T_h.
+//
+// An endothermic reaction needs a collision energy of at least its |dE|, so the
+// effective activation temperature E_eff = -d ln k / d(1/T) of its rate satisfies
+// E_eff >= |dE|/k_B - 1.5 T for reactants without internal energy (Tolman 1920).
+// Below the temperature T_h where a fit's E_eff reaches this bound, the Arrhenius
+// prefactor p(T) = k(T) exp(|dE|/kT) is held at p(T_h):
+//   k(T) = k(T_h) exp(-|dE|/k_B (1/T - 1/T_h)),   T < T_h,
+// and at and above T_h the fit is evaluated unchanged.  dE is the reaction's delE
+// in the reaction table (reactions.h), so the detailed-balance reverse varies below
+// T_h only through the partition functions and the translational factor.  A fit
+// used for a second reaction (D for H) keeps its T_h and is held with the second
+// reaction's own |dE|.
+// - Collisional ionisation of H and D (r0, r68; GA08 No. 12), He (r2; No. 17) and He+
+//   (r4; No. 18): T_h = 7496.5, 9354.9 and 32914.8 K (|dE|/k_B = 157803, 285325 and
+//   631485 K).
+// - Collisional detachment of H- and D- by e (r13, r78; GA08 No. 14) and by H (r37,
+//   r79; GA08 No. 15, the fit for T_e >= 0.1 eV): T_h = 112.2 K and 2816.3 K
+//   (|dE|/k_B = 8754.36 K).
 // (Same construction as the LiH radiative association fit, k_H_Li_to_LiH.)
-namespace ioncap {
-constexpr double kTstar_H =
-    11958.9;  // r0, H + e -> H+ + 2e   (|delE| of reaction 1)
-constexpr double kTstar_He = 15511.5;   // r2, He + e -> He+ + 2e (reaction 3)
-constexpr double kTstar_Hep = 85253.6;  // r4, He+ + e -> He++ + 2e (reaction 5)
+namespace prefhold {
+constexpr double kTh_H = 7496.5;     // r0, r68: H, D + e -> H+, D+ + 2e
+constexpr double kTh_He = 9354.9;    // r2, He + e -> He+ + 2e
+constexpr double kTh_Hep = 32914.8;  // r4, He+ + e -> He++ + 2e
 constexpr double kEoverK_H = 2.17871e-11 / phys::k_B;
+constexpr double kEoverK_D = 2.1793e-11 / phys::k_B;  // reaction 69
 constexpr double kEoverK_He = 3.93933e-11 / phys::k_B;
 constexpr double kEoverK_Hep = 8.71859e-11 / phys::k_B;
-// ln T_eV at which a fit is evaluated: the cell's own above T*, T*'s below it.
+constexpr double kTh_Xm_e = 112.2;   // r13, r78: X- + e -> X + 2e (X = H, D)
+constexpr double kTh_Xm_H = 2816.3;  // r37, r79: X- + H -> X + H + e
+constexpr double kEoverK_Hm = 1.20867e-12 / phys::k_B;  // reactions 14, 38
+constexpr double kEoverK_Dm = 1.20909e-12 / phys::k_B;  // reactions 79, 80
+// ln T_eV at which a fit is evaluated: the cell's own above T_h, T_h's below it.
 inline double ln_T_eV(const PrimRateContext& c, double T_star) {
   return c.T_K >= T_star ? c.lnT_eV : std::log(phys::k_B_eV * T_star);
 }
-// Factor carrying k(T*) down to T along exp(-dE/kT); 1 at and above T*.
+// Factor carrying k(T_h) down to T along exp(-|dE|/kT); 1 at and above T_h.
 inline double below(const PrimRateContext& c, double T_star, double E_over_k) {
   return c.T_K >= T_star ? 1.0
-                         : std::exp(-E_over_k * (1.0 / c.T_K - 1.0 / T_star));
+                         : exp_or_zero(-E_over_k * (1.0 / c.T_K - 1.0 / T_star));
 }
-}  // namespace ioncap
+}  // namespace prefhold
 
-// k_rxn[0] H + e -> H+ + 2e
-inline double r0_H_e_to_Hp_2e(const PrimRateContext& c) {
-  if (c.T_K < 1000.0) return 0.0;
-  const double lnT_eV = ioncap::ln_T_eV(c, ioncap::kTstar_H);
-  return ioncap::below(c, ioncap::kTstar_H, ioncap::kEoverK_H) *
+// X + e -> X+ + 2e for X = H, D (GA08 12): the fit held at its threshold below
+// prefhold::kTh_H, with the reaction's own |dE|.
+inline double ionise_X_e(const PrimRateContext& c, double E_over_k) {
+  const double lnT_eV = prefhold::ln_T_eV(c, prefhold::kTh_H);
+  return prefhold::below(c, prefhold::kTh_H, E_over_k) *
          std::exp(
              -32.71396786 +
              lnT_eV *
@@ -105,6 +120,11 @@ inline double r0_H_e_to_Hp_2e(const PrimRateContext& c) {
                                                     (-2.03914985e-6)))))))));
 }
 
+// k_rxn[0] H + e -> H+ + 2e
+inline double r0_H_e_to_Hp_2e(const PrimRateContext& c) {
+  return ionise_X_e(c, prefhold::kEoverK_H);
+}
+
 // k_rxn[1] H+ + e -> H + ph.  (case B)
 inline double r1_Hp_rec_caseB(const PrimRateContext& c) {
   return 2.753e-14 * std::pow(315614.0 / c.T_K, 1.500) *
@@ -113,9 +133,8 @@ inline double r1_Hp_rec_caseB(const PrimRateContext& c) {
 
 // k_rxn[2] He + e -> He+ + 2e
 inline double r2_He_e_to_Hep_2e(const PrimRateContext& c) {
-  if (c.T_K < 1000.0) return 0.0;
-  const double lnT_eV = ioncap::ln_T_eV(c, ioncap::kTstar_He);
-  return ioncap::below(c, ioncap::kTstar_He, ioncap::kEoverK_He) *
+  const double lnT_eV = prefhold::ln_T_eV(c, prefhold::kTh_He);
+  return prefhold::below(c, prefhold::kTh_He, prefhold::kEoverK_He) *
          std::exp(
              -44.09864886 +
              lnT_eV *
@@ -149,16 +168,15 @@ inline double r3_Hep_rec(const PrimRateContext& c) {
       sqrt_factor * (12.72 - 1.615 * lgT - 0.3162 * lgT2 + 0.0493 * lgT3);
   double krrB =
       sqrt_factor * (11.19 - 1.676 * lgT - 0.2852 * lgT2 + 0.04433 * lgT3);
-  double kdi = 1.9e-3 * std::pow(T_K, -1.5) * std::exp(-473421.0 / T_K) *
-               (1.0 + 0.3 * std::exp(-94684.0 / T_K));
+  double kdi = 1.9e-3 * std::pow(T_K, -1.5) * exp_or_zero(-473421.0 / T_K) *
+               (1.0 + 0.3 * exp_or_zero(-94684.0 / T_K));
   return 0.68 * krrA + 0.32 * krrB + kdi;
 }
 
 // k_rxn[4] He+ + e -> He++ + 2e
 inline double r4_Hep_e_to_Hepp_2e(const PrimRateContext& c) {
-  if (c.T_K < 1000.0) return 0.0;
-  const double lnT_eV = ioncap::ln_T_eV(c, ioncap::kTstar_Hep);
-  return ioncap::below(c, ioncap::kTstar_Hep, ioncap::kEoverK_Hep) *
+  const double lnT_eV = prefhold::ln_T_eV(c, prefhold::kTh_Hep);
+  return prefhold::below(c, prefhold::kTh_Hep, prefhold::kEoverK_Hep) *
          std::exp(
              -68.71040990 +
              lnT_eV *
@@ -237,26 +255,34 @@ inline double r12_H2_H_to_3H(const PrimRateContext& c) {
   return lte_blend_noguard(c.k13v0, c.k13LTE, c.crit_ratio);
 }
 
+// X- + e -> X + 2e for X = H, D (GA08 14): the fit held at its threshold below
+// prefhold::kTh_Xm_e, with the reaction's own |dE|.
+inline double detach_Xm_e(const PrimRateContext& c, double E_over_k) {
+  const double lnT_eV = prefhold::ln_T_eV(c, prefhold::kTh_Xm_e);
+  return prefhold::below(c, prefhold::kTh_Xm_e, E_over_k) *
+         std::exp(
+             -18.01849334 +
+             lnT_eV *
+                 (2.3608522 +
+                  lnT_eV *
+                      (-0.28274430 +
+                       lnT_eV *
+                           (1.62331664e-2 +
+                            lnT_eV *
+                                (-3.36501203e-2 +
+                                 lnT_eV *
+                                     (1.17832978e-2 +
+                                      lnT_eV *
+                                          (-1.65619470e-3 +
+                                           lnT_eV *
+                                               (1.06827520e-4 +
+                                                lnT_eV *
+                                                    (-2.63128581e-6)))))))));
+}
+
 // k_rxn[13] H- + e -> H + 2e  (GA08 14)
 inline double r13_Hm_e_to_H_2e(const PrimRateContext& c) {
-  if (c.T_K <= 40.0) return 0.0;
-  const double lnT_eV = c.lnT_eV;
-  return std::exp(
-      -18.01849334 +
-      lnT_eV *
-          (2.3608522 +
-           lnT_eV *
-               (-0.28274430 +
-                lnT_eV *
-                    (1.62331664e-2 +
-                     lnT_eV *
-                         (-3.36501203e-2 +
-                          lnT_eV *
-                              (1.17832978e-2 +
-                               lnT_eV *
-                                   (-1.65619470e-3 +
-                                    lnT_eV * (1.06827520e-4 +
-                                              lnT_eV * (-2.63128581e-6)))))))));
+  return detach_Xm_e(c, prefhold::kEoverK_Hm);
 }
 
 // k_rxn[14] H- + H+ -> 2H  (GA08 5)
@@ -310,7 +336,7 @@ inline double r21_H_H_to_H_e_Hp(const PrimRateContext& c) {
            std::exp(-std::abs(delE_22) / k_B / T_K);
   else
     return 1.2e-17 * std::pow(T_K, 1.2) *
-           std::exp(-std::abs(delE_22) / (k_B * T_K));
+           exp_or_zero(-std::abs(delE_22) / (k_B * T_K));
 }
 
 // k_rxn[22] 2H + grain -> H2  (grain surface; set by grain_coef_rates)
@@ -341,9 +367,16 @@ inline double r27_Hep_H_to_Hp_He(const PrimRateContext& c) {
   return 1.2e-15 * std::pow(c.T300, 0.25);
 }
 
+// GA08 Table A1 Nos. 28 and 79 cite Stancil et al. (1998). The primary-source
+// entries (Table 1, Nos. 20 and 22) and their temperature ranges are unverified.
+// Holding at the fit minimum (0.52 * 22400 = 11648 K) bounds each rate at high T
+// and preserves slope continuity. The hold likely overestimates hot neutralization.
+inline constexpr double kHeNeutralizationHoldK = 11648.0;
+
 // k_rxn[28] He+ + H- -> H + He  (GA08 28)
 inline double r28_Hep_Hm_to_H_He(const PrimRateContext& c) {
-  return 2.32e-7 * std::pow(c.T300, -0.52) * std::exp(c.T_K / 22400.0);
+  const double T = std::min(c.T_K, kHeNeutralizationHoldK);
+  return 2.32e-7 * std::pow(T / 300.0, -0.52) * std::exp(T / 22400.0);
 }
 
 // k_rxn[29] He+ + H2 -> H2+ + He  (GA08 25)
@@ -359,9 +392,15 @@ inline double r31_HeHp_H2_to_H3p_He(const PrimRateContext& c) {
   return 1.53e-9 * std::pow(c.T300, 0.24) * std::exp(-c.T_K / 1.48e4);
 }
 
-// k_rxn[32] H2+ + H- -> H3+ + e  (GS09 AD13)
+// k_rxn[32] H2+ + H- -> H3+ + e  (GS09 Table A6, AD13).
+// The primary-source entry and its temperature range are unverified.
+// Holding at the fit minimum (0.485 * 31200 = 15132 K) bounds the hot rate
+// and preserves slope continuity.
+inline constexpr double kH2pHmDetachmentHoldK = 15132.0;
+
 inline double r32_H2p_Hm_to_H3p_e(const PrimRateContext& c) {
-  return 2.7e-10 * std::pow(c.T300, -0.485) * std::exp(c.T_K / 3.12e4);
+  const double T = std::min(c.T_K, kH2pHmDetachmentHoldK);
+  return 2.7e-10 * std::pow(T / 300.0, -0.485) * std::exp(T / 3.12e4);
 }
 
 // k_rxn[33] H3+ + e -> H2 + H
@@ -384,29 +423,36 @@ inline double r36_H2_He_to_2H_He(const PrimRateContext& c) {
   return lte_blend(c.k37v0, c.k37LTE, c.crit_ratio);
 }
 
-// k_rxn[37] H- + H -> 2H + e  (GA08 15, zero below 0.1 eV)
+// X- + H -> X + H + e for X = H, D (GA08 15): the fit for T_e >= 0.1 eV, held at
+// its threshold below prefhold::kTh_Xm_H, with the reaction's own |dE|.
+inline double detach_Xm_H(const PrimRateContext& c, double E_over_k) {
+  const double lnT_eV = prefhold::ln_T_eV(c, prefhold::kTh_Xm_H);
+  return prefhold::below(c, prefhold::kTh_Xm_H, E_over_k) *
+         std::exp(
+             -20.372609 +
+             lnT_eV *
+                 (1.13944933 +
+                  lnT_eV *
+                      (-1.4210135e-1 +
+                       lnT_eV *
+                           (8.4644554e-3 +
+                            lnT_eV *
+                                (-1.4327641e-3 +
+                                 lnT_eV *
+                                     (2.0122503e-4 +
+                                      lnT_eV *
+                                          (8.6639632e-5 +
+                                           lnT_eV *
+                                               (-2.5850097e-5 +
+                                                lnT_eV *
+                                                    (2.4555012e-6 +
+                                                     lnT_eV *
+                                                         (-8.0683825e-8))))))))));
+}
+
+// k_rxn[37] H- + H -> 2H + e  (GA08 15)
 inline double r37_Hm_H_to_2H_e(const PrimRateContext& c) {
-  if (c.T_eV < 0.1) return 0.0;
-  const double lnT_eV = c.lnT_eV;
-  return std::exp(
-      -20.372609 +
-      lnT_eV *
-          (1.13944933 +
-           lnT_eV *
-               (-1.4210135e-1 +
-                lnT_eV *
-                    (8.4644554e-3 +
-                     lnT_eV *
-                         (-1.4327641e-3 +
-                          lnT_eV *
-                              (2.0122503e-4 +
-                               lnT_eV *
-                                   (8.6639632e-5 +
-                                    lnT_eV *
-                                        (-2.5850097e-5 +
-                                         lnT_eV *
-                                             (2.4555012e-6 +
-                                              lnT_eV * (-8.0683825e-8))))))))));
+  return detach_Xm_H(c, prefhold::kEoverK_Hm);
 }
 
 // k_rxn[38] H- + H2+ -> 3H  (GA08 22)
@@ -420,7 +466,7 @@ inline double r39_H2_e_to_Hm_H(const PrimRateContext& c) { return c.k40v0; }
 // k_rxn[40] He + H+ -> He+ + H  (GA08 27)
 inline double r40_He_Hp_to_Hep_H(const PrimRateContext& c) {
   return (c.T_K < 1.0e4)
-             ? 1.26e-9 * std::pow(c.T_K, -0.75) * std::exp(-127500.0 / c.T_K)
+             ? 1.26e-9 * std::pow(c.T_K, -0.75) * exp_or_zero(-127500.0 / c.T_K)
              : 4.0e-37 * std::pow(c.T_K, 4.74);
 }
 
@@ -463,6 +509,14 @@ inline double r48_HD_H2_to_H_D_H2(const PrimRateContext& c) {
 }
 
 // k_rxn[49] HD + H -> 2H + D  (GA08 108, uses k13 branches)
+//   Not the rate the networks use: after the reverse loop both kernels
+//   (models/rate_kernel.h, metal_base_rates and compute_base_rates) overwrite
+//   k_rxn[49] with the blend of k13v0 and k19 / Keq,50 (the LTE value from
+//   detailed balance with the three-body HD formation 2H + D -> HD + H, taken
+//   equal to row 19), which needs the equilibrium constant the reverse loop
+//   computes.  The value here (with the GA08 LTE fit c.k13LTE)
+//   is not read (apply_photo_reverse_mix evaluates it too, but reads only the
+//   photon-emitting rows).
 inline double r49_HD_H_to_2H_D(const PrimRateContext& c) {
   return lte_blend(c.k13v0, c.k13LTE, c.crit_ratio_HD);
 }
@@ -530,9 +584,32 @@ inline double r55_HDp_H_to_Hp_HD(const PrimRateContext& c) {
   return r9_H2p_H_to_H2_Hp(c);
 }
 
-// k_rxn[56] D+ + H2 -> H+ + HD  (GA08 39)
+// k_rxn[56] D+ + H2 -> H+ + HD  (GA08 39; DplusH2Rate::ga08, the default)
+// Galli & Palla (2002), Table 1 and Fig. 3, fit Gerlich's points at about
+// 30–600 K. Above 600 K through 10000 K the fit extrapolates beyond the
+// source range. Hold at 10000 K to retain that extrapolation on collapse
+// tracks. The held value, 1.609e-9 cm^3 s^-1, is 0.77 times the Langevin rate
+// 2.1e-9 cm^3 s^-1 of DplusH2Rate::langevin. The value is continuous at the
+// hold and the slope jumps to zero.
 inline double r56_Dp_H2_to_Hp_HD(const PrimRateContext& c) {
-  return (0.417 + 0.846 * c.lgT - 0.137 * c.lgT2) * 1.0e-9;
+  const double lgT = std::min(c.lgT, 4.0);
+  const double rate = (0.417 + 0.846 * lgT - 0.137 * (lgT * lgT)) * 1.0e-9;
+  return std::max(rate, 0.0);
+}
+
+// dplus_h2_constant — k of D+ + H2 -> H+ + HD [cm^3 s^-1] for the constant choices of
+//   DplusH2Rate: 1.6e-9 (constant), 2.1e-9 (langevin), 1.5e-9 (faure2024); NaN for ga08
+//   and for a value outside the enumeration, so that a call for them shows in the
+//   result.  The callers keep r56_Dp_H2_to_Hp_HD above for every choice and overwrite
+//   the slot with this value after the forward rates when the choice is not ga08.
+inline double dplus_h2_constant(DplusH2Rate r) {
+  switch (r) {
+    case DplusH2Rate::constant: return 1.6e-9;
+    case DplusH2Rate::langevin: return 2.1e-9;
+    case DplusH2Rate::faure2024: return 1.5e-9;
+    case DplusH2Rate::ga08: break;
+  }
+  return std::numeric_limits<double>::quiet_NaN();
 }
 
 // k_rxn[57] HD + H -> H2 + D  (GA08 40)
@@ -595,9 +672,9 @@ inline double r67_Dm_H_to_HD_e(const PrimRateContext& c) {
   return 0.5 * r7_Hm_H_to_H2_e(c);
 }
 
-// k_rxn[68] D + e -> D+ + 2e  = r0
+// k_rxn[68] D + e -> D+ + 2e  (the r0 fit, held with the |dE| of reaction 69)
 inline double r68_D_e_to_Dp_2e(const PrimRateContext& c) {
-  return r0_H_e_to_Hp_2e(c);
+  return ionise_X_e(c, prefhold::kEoverK_D);
 }
 
 // k_rxn[69] He+ + D -> D+ + He  (GA08 46)
@@ -608,7 +685,7 @@ inline double r69_Hep_D_to_Dp_He(const PrimRateContext& c) {
 // k_rxn[70] He + D+ -> D + He+  (GA08 47)
 inline double r70_He_Dp_to_D_Hep(const PrimRateContext& c) {
   return (c.T_K < 10000.0)
-             ? 1.85e-9 * std::pow(c.T_K, -0.75) * std::exp(-127500.0 / c.T_K)
+             ? 1.85e-9 * std::pow(c.T_K, -0.75) * exp_or_zero(-127500.0 / c.T_K)
              : 5.9e-37 * std::pow(c.T_K, 4.74);
 }
 
@@ -632,7 +709,7 @@ inline double r74_HD_e_to_H_Dm(const PrimRateContext& c) { return c.k75v0; }
 
 // k_rxn[75] HD + e -> D + H-  (GA08 58)
 inline double r75_HD_e_to_D_Hm(const PrimRateContext& c) {
-  return 1.35e-9 * std::pow(c.T_K, -1.27) * std::exp(-43000.0 / c.T_K);
+  return 1.35e-9 * std::pow(c.T_K, -1.27) * exp_or_zero(-43000.0 / c.T_K);
 }
 
 // k_rxn[76] H+ + D- -> HD+ + e  (GA08 60)
@@ -645,14 +722,14 @@ inline double r77_Dp_Hm_to_HDp_e(const PrimRateContext& c) {
   return 1.1e-9 * std::pow(c.T300, -0.4);
 }
 
-// k_rxn[78] D- + e -> D + 2e  = r13
+// k_rxn[78] D- + e -> D + 2e  (the r13 fit, held with the |dE| of reaction 79)
 inline double r78_Dm_e_to_D_2e(const PrimRateContext& c) {
-  return r13_Hm_e_to_H_2e(c);
+  return detach_Xm_e(c, prefhold::kEoverK_Dm);
 }
 
-// k_rxn[79] D- + H -> D + H + e  = r37
+// k_rxn[79] D- + H -> D + H + e  (the r37 fit, held with the |dE| of reaction 80)
 inline double r79_Dm_H_to_D_H_e(const PrimRateContext& c) {
-  return r37_Hm_H_to_2H_e(c);
+  return detach_Xm_H(c, prefhold::kEoverK_Dm);
 }
 
 // k_rxn[80] D- + He -> D + He + e  (GA08 65)
@@ -698,7 +775,8 @@ inline double r87_HDp_Dm_to_2D_H(const PrimRateContext& c) {
 
 // k_rxn[88] He+ + D- -> He + D  (GA08 79)
 inline double r88_Hep_Dm_to_He_D(const PrimRateContext& c) {
-  return 3.03e-7 * std::pow(c.T300, -0.52) * std::exp(c.T_K / 22400.0);
+  const double T = std::min(c.T_K, kHeNeutralizationHoldK);
+  return 3.03e-7 * std::pow(T / 300.0, -0.52) * std::exp(T / 22400.0);
 }
 
 // k_rxn[89] D + H2+ -> H2 + D+  = r9
@@ -881,14 +959,25 @@ inline double r121_e_Lippp_to_Lipp(const PrimRateContext& c) {
   return 4.83e-11 * std::pow(c.T300, -0.621) * std::exp(-c.T_K / 1.67e6);
 }
 
+// Lepp et al. (2002), Table 1, Nos. 22 and 23. The primary-source entries
+// and their temperature ranges are unverified. Holding at the fit minimum
+// (0.51 * 44100 = 22491 K) bounds each hot rate and preserves slope continuity.
+// The hold likely overestimates hot neutralization.
+inline constexpr double kDLiNeutralizationHoldK = 22491.0;
+
+inline double k_D_Li_neutralization(double T_K, double prefactor) {
+  const double T = std::min(T_K, kDLiNeutralizationHoldK);
+  return prefactor * std::pow(T / 300.0, -0.51) * std::exp(T / 4.41e4);
+}
+
 // k_rxn[122] D- + Li+ -> D + Li
 inline double r122_Dm_Lip_to_D_Li(const PrimRateContext& c) {
-  return 3.71e-7 * std::pow(c.T300, -0.51) * std::exp(c.T_K / 4.41e4);
+  return k_D_Li_neutralization(c.T_K, 3.71e-7);
 }
 
 // k_rxn[123] D+ + Li- -> D + Li
 inline double r123_Dp_Lim_to_D_Li(const PrimRateContext& c) {
-  return 2.28e-7 * std::pow(c.T300, -0.51) * std::exp(c.T_K / 4.41e4);
+  return k_D_Li_neutralization(c.T_K, 2.28e-7);
 }
 
 // k_rxn[124] e- + Li -> e- + e- + Li+
@@ -947,7 +1036,8 @@ inline void compute_HHeD_rates(K& k_rxn, const PrimRateContext& c) {
   if (k_rxn.want(2)) k_rxn[2] = rl::r2_He_e_to_Hep_2e(c);
   if (k_rxn.want(rxn::Hep_rec)) k_rxn[rxn::Hep_rec] = rl::r3_Hep_rec<Form>(c);
   if (k_rxn.want(4)) k_rxn[4] = rl::r4_Hep_e_to_Hepp_2e(c);
-  if (k_rxn.want(5)) k_rxn[5] = rl::r5_Hepp_rec_caseB(c);
+  if (k_rxn.want(rxn::Hepp_rec_caseB))
+    k_rxn[rxn::Hepp_rec_caseB] = rl::r5_Hepp_rec_caseB(c);
   if (k_rxn.want(rxn::H_e_to_Hm)) k_rxn[rxn::H_e_to_Hm] = rl::r6_H_e_to_Hm(c);
   if (k_rxn.want(rxn::Hm_H_to_H2_e))
     k_rxn[rxn::Hm_H_to_H2_e] = rl::r7_Hm_H_to_H2_e(c);

@@ -25,20 +25,33 @@
 // the input gas temperature, rho):
 //   V      = vol_gr(rho, T_gr) / vol_gr(rho, 0)
 //   f_all  = min(V / Gr_v, 1);  f_rel = f_all if T_gr >= 0.975 T_pyr(rho), else 1
-//   vol_gr(rho, T_gr) < 1e-60 (complete evaporation): f_all = f_rel = 0
+//   vol_gr(rho, T_gr) = 0 (complete evaporation: V < kDustGone, cooling/grain.h):
+//                    f_all = f_rel = 0
 // and over the call
 //   - each X_s releases the fraction 1 - f_rel to the neutral X at a constant
 //     rate (X_s ends at f_rel X_s);
 //   - the grain species (neutral and charged) decay at the first-order rate
 //     -ln(f_all) / dt; their net charge goes to the electrons (full network,
 //     while the metals are released: a net positive charge goes to K+, taken
-//     from K);
+//     from K, and the part that K cannot supply to the electrons);
 //   - Gr_v becomes min(Gr_v, V) at a constant rate.
 // The constant rates and the first-order sinks enter every backward-Euler step of
 // the call (solve/integrator.h), so the released metals react while they are
 // released.  A complete evaporation sets the remaining grain species to 0 at the
-// end of the call (charge as above).  Gr_v = 0 with grains present is set to V
-// at the start of the call, with no release in that call.
+// end of the call (charge as above).
+//
+// Gr_v = 0 with grains present is set at the start of the call:
+//   T_gr <  0.975 T_pyr(rho): to V.  Nothing is released in that call: the grains
+//                    are taken as given at T_gr.
+//   T_gr >= 0.975 T_pyr(rho): to V(0.975 T_pyr), and the call releases from there:
+//                    the grains and the locked metals are taken as given at the
+//                    onset of the release, as in a cell heated from below it.
+// The two agree at 0.975 T_pyr.
+//
+// Where the release is applied as an amount (the start of a Saha step, and the
+// targets of the conservation projection), a locked metal gives its gas species
+// min(h r, X_s) over a width h, the same amount on both sides: the rates sum to
+// X_s over dt, and h r can exceed X_s by a rounding error at h = dt.
 //
 // The release is taken from the call's input state because the caller applies
 // the compression heating between calls: within a call the temperature moves
@@ -49,7 +62,7 @@
 #include <cmath>
 
 #include "cooling/grain.h"       // detail::vaptemp, detail::vol_gr
-#include "core/species_index.h"  // abundance_ref
+#include "core/species_index.h"
 #include "core/state.h"          // phys
 
 namespace arche {
@@ -60,13 +73,17 @@ struct GrainRelease {
   bool active = false;
   std::array<double, N> src{};  // constant dy/dt over the call [1/s]
   double k = 0.0;               // first-order sink of the grain species [1/s]
-  bool charge_to_k = false;     // net positive grain charge -> K+ (from K)
+  double k_share = 0.0;         // share of the grain charge lost -> K+ (from K);
+                                // the rest to the electrons
   bool complete = false;        // complete evaporation in this call
+  double V_end = 0.0;           // Gr_v at the end of the call (0 only when complete)
 };
 
 namespace grain_evap {
 
-// Relative volume below which the grains are gone (complete evaporation).
+// vol_gr below which the grains are gone (complete evaporation).  vol_gr is exactly 0
+// below the relative volume kDustGone (cooling/grain.h) and at least
+// kDustGone * kVolGr0 ~ 5e-21 cm^3/g above it, so this tests vol_gr == 0.
 constexpr double kVolumeGone = 1.0e-60;
 // Fraction of T_pyr above which the locked metals are released.
 constexpr double kReleaseFraction = 0.975;
@@ -92,8 +109,22 @@ bool has_grains(const std::array<double, Model::N_sp>& y) {
   return any;
 }
 
+// Calls f(locked, gas) for every locked metal X_s and the neutral gas species X
+// it is released to.
+template <class Model, class F>
+void for_each_release_pair(F&& f) {
+  using Sp = typename Model::Sp;
+  f(int(Sp::C_s), int(Sp::C));
+  f(int(Sp::O_s), int(Sp::O));
+  f(int(Sp::Mg_s), int(Sp::Mg));
+  if constexpr (Model::grain_evaporation::has_na_k) {
+    f(int(Sp::Na_s), int(Sp::Na));
+    f(int(Sp::K_s), int(Sp::K));
+  }
+}
+
 // Adds rate * (the grains' sink at y) to out: the grain species at -k y, their
-// charge to the electrons or to K+ (from K).
+// charge to K+ (from K, the share k_share) and to the electrons.
 template <class Model>
 void add_sink(const GrainRelease<Model>& rel,
               const std::array<double, Model::N_sp>& y, double rate,
@@ -108,9 +139,10 @@ void add_sink(const GrainRelease<Model>& rel,
     out[Sp::Gr2p] -= k * y[Sp::Gr2p];
   const double dq = k * grain_charge<Model>(y);  // positive charge lost
   if constexpr (Model::grain_evaporation::has_na_k) {
-    if (rel.charge_to_k) {
-      out[Sp::Kp] += dq;
-      out[Sp::K] -= dq;
+    if (rel.k_share > 0.0) {
+      out[Sp::Kp] += rel.k_share * dq;
+      out[Sp::K] -= rel.k_share * dq;
+      out[Sp::e] -= (1.0 - rel.k_share) * dq;
       return;
     }
   }
@@ -120,51 +152,62 @@ void add_sink(const GrainRelease<Model>& rel,
 }  // namespace grain_evap
 
 // The release over a call of width dt from the input state.  Sets Gr_v in y
-// when it is not yet set.
+// when it is not yet set.  mH is m_H / m_p of the call
+// (ChemParams::mass_factor_per_h_nucleus); the sublimation temperatures are those
+// at rho = nH mH m_p.
 template <class Model>
 GrainRelease<Model> plan_grain_release(double nH, double T_gr, double dt,
+                                       double mH,
                                        std::array<double, Model::N_sp>& y) {
   using Sp = typename Model::Sp;
   constexpr int N = Model::N_sp;
   GrainRelease<Model> rel;
   if (!grain_evap::has_grains<Model>(y)) return rel;
-  const double rho = nH * ((1.0 + 4.0 * abundance_ref::yHe) * phys::m_p);
+  const double rho = nH * (mH * phys::m_p);
   const double vol = detail::vol_gr(rho, T_gr);
   const double V = vol / detail::vol_gr(rho, 0.0);
-  if (!(y[Sp::Gr_v] > 0.0)) {
-    y[Sp::Gr_v] = V;
-    return rel;
-  }
   double T_ice, T_vo, T_ro, T_tr, T_ir, T_pyr, T_ol;
   detail::vaptemp(rho, T_ice, T_vo, T_ro, T_tr, T_ir, T_pyr, T_ol);
+  const double T_release = grain_evap::kReleaseFraction * T_pyr;
+  if (!(y[Sp::Gr_v] > 0.0)) {
+    if (T_gr < T_release) {
+      y[Sp::Gr_v] = V;
+      return rel;
+    }
+    y[Sp::Gr_v] = detail::vol_gr(rho, T_release) / detail::vol_gr(rho, 0.0);
+  }
   double f_all, f_rel;
   if (vol < grain_evap::kVolumeGone) {
     rel.complete = true;
     f_all = f_rel = 0.0;
   } else {
     f_all = std::min(V / y[Sp::Gr_v], 1.0);
-    f_rel = (T_gr >= grain_evap::kReleaseFraction * T_pyr) ? f_all : 1.0;
+    f_rel = (T_gr >= T_release) ? f_all : 1.0;
   }
   auto rate_of = [dt](double f) {
     return f < 1.0 ? -std::log(std::max(f, grain_evap::kFractionFloor)) / dt
                    : 0.0;
   };
   rel.k = rate_of(f_all);
-  auto release = [&](int locked, int gas) {
+  grain_evap::for_each_release_pair<Model>([&](int locked, int gas) {
     const double r = y[locked] * (1.0 - f_rel) / dt;
     rel.src[gas] += r;
     rel.src[locked] -= r;
-  };
-  release(Sp::C_s, Sp::C);
-  release(Sp::O_s, Sp::O);
-  release(Sp::Mg_s, Sp::Mg);
+  });
   if constexpr (Model::grain_evaporation::has_na_k) {
-    release(Sp::Na_s, Sp::Na);
-    release(Sp::K_s, Sp::K);
-    rel.charge_to_k = f_rel < 1.0 && grain_evap::grain_charge<Model>(y) > 0.0;
+    // The grains lose the charge q (1 - e^(-k t)) by the time t, while K gains r t from
+    // K_s.  With the share s <= (K + r / k) / q, s q (1 - e^(-k t)) <= K + r t at every
+    // t: the release does not take more K than there is.  f_rel < 1 implies k > 0.
+    const double q = grain_evap::grain_charge<Model>(y);
+    if (f_rel < 1.0 && q > 0.0) {
+      const double k_supply = std::max(y[Sp::K], 0.0) +
+                              std::max(rel.src[Sp::K], 0.0) / rel.k;
+      rel.k_share = k_supply < q ? k_supply / q : 1.0;
+    }
   }
   const double V_end = rel.complete ? 0.0 : std::min(y[Sp::Gr_v], V);
   rel.src[Sp::Gr_v] = (V_end - y[Sp::Gr_v]) / dt;
+  rel.V_end = V_end;
   bool any = rel.k > 0.0;
   for (int i = 0; i < N && !any; ++i) any = rel.src[i] != 0.0;
   rel.active = any;
@@ -183,9 +226,10 @@ void add_sink_jacobian(const GrainRelease<Model>& rel,
     J[j * N + j] -= rel.k;
     const double dq = rel.k * q;  // d(positive charge lost)/dy_j
     if constexpr (Model::grain_evaporation::has_na_k) {
-      if (rel.charge_to_k) {
-        J[Sp::Kp * N + j] += dq;
-        J[Sp::K * N + j] -= dq;
+      if (rel.k_share > 0.0) {
+        J[Sp::Kp * N + j] += rel.k_share * dq;
+        J[Sp::K * N + j] -= rel.k_share * dq;
+        J[Sp::e * N + j] -= (1.0 - rel.k_share) * dq;
         return;
       }
     }
@@ -207,23 +251,41 @@ void add_sinks_and_jacobian(const GrainRelease<Model>& rel,
   add_sink_jacobian<Model>(rel, J);
 }
 
+// y += what the constant rates move over a width h.  A locked metal gives to its gas
+// species the amount t = min(h r, y_locked), the same amount on both sides, so the
+// locked metal cannot round below 0 (the rates sum to y_locked over dt, and h r can
+// exceed y_locked by a rounding error at h = dt) and the element is conserved.  Gr_v is
+// bounded below by the call's V_end in the same way.
+template <class Model>
+void apply_release_amount(const GrainRelease<Model>& rel, double h,
+                          std::array<double, Model::N_sp>& y) {
+  const std::array<double, Model::N_sp> y_in = y;
+  for (int i = 0; i < Model::N_sp; ++i) y[i] += h * rel.src[i];  // Gr_v; pairs replaced below
+  for_each_release_pair<Model>([&](int locked, int gas) {
+    const double t = std::max(0.0, std::min(h * rel.src[gas], y_in[locked]));
+    y[locked] = y_in[locked] - t;
+    y[gas] = y_in[gas] + t;
+  });
+  // Gr_v falls at the constant rate (V_end - Gr_v) / dt; h src can pass V_end by a
+  // rounding error at h = dt.  V_end is the lower bound: 0 only for a complete
+  // evaporation.  A bound at 0 would turn a positive V_end that rounds to 0 into
+  // "not yet set" (Gr_v = 0, see plan_grain_release) and lose the minimum.
+  using Sp = typename Model::Sp;
+  y[Sp::Gr_v] = std::max(rel.V_end, y[Sp::Gr_v]);
+}
+
 template <class Model>
 void release_start(const GrainRelease<Model>& rel, double h,
                    std::array<double, Model::N_sp>& y) {
   using Sp = typename Model::Sp;
-  for (int i = 0; i < Model::N_sp; ++i) {
-    y[i] += h * rel.src[i];
-    // A reservoir the release drains (src < 0) cannot go below 0.  y + h * src can fall below 0
-    // when h reaches what is left of the call, because the reservoir sits a few eps of the amount
-    // the call releases off its schedule.  Two sources were found.  (a) The first attempt
-    // (h = dt): src = -y0 / dt is rounded, so y0 + dt * src is not exactly 0, and the sign of the
-    // residue depends on whether the build fuses the multiply-add.  (b) Later substeps: conservation::project
-    // shares an element row's repair among its carriers, the reservoirs included, and the offset
-    // it leaves stays because the release rate is constant.  The Saha start state must be
-    // non-negative (saha_at); the clamp brings the input to the reservoir's physical bound before
-    // that test runs.
-    if (rel.src[i] < 0.0 && y[i] < 0.0) y[i] = 0.0;
-  }
+  apply_release_amount<Model>(rel, h, y);
+  // A locked metal that arrives below 0 stays there in apply_release_amount (t = 0):
+  // conservation::project shares an element row's repair among its carriers, the
+  // reservoirs included.  The Saha start state must be non-negative (saha_at), so the
+  // clamp brings the input to the reservoir's physical bound before that test runs.
+  for_each_release_pair<Model>([&](int locked, int) {
+    if (rel.src[locked] < 0.0 && y[locked] < 0.0) y[locked] = 0.0;
+  });
   const double decay = 1.0 + h * rel.k;
   y[Sp::Gr] /= decay;
   y[Sp::Grp] /= decay;
@@ -236,15 +298,13 @@ template <class Model>
 void remove_grains(std::array<double, Model::N_sp>& y) {
   using Sp = typename Model::Sp;
   const double q = grain_charge<Model>(y);
-  bool to_k = false;
+  double to_k = 0.0;  // charge taken by K -> K+, at most the K there is
   if constexpr (Model::grain_evaporation::has_na_k) {
-    to_k = q > 0.0;
-    if (to_k) {
-      y[Sp::Kp] += q;
-      y[Sp::K] -= q;
-    }
+    to_k = std::min(std::max(q, 0.0), std::max(y[Sp::K], 0.0));
+    y[Sp::Kp] += to_k;
+    y[Sp::K] -= to_k;
   }
-  if (!to_k) y[Sp::e] -= q;
+  y[Sp::e] -= q - to_k;
   y[Sp::Gr] = y[Sp::Grp] = y[Sp::Grm] = y[Sp::Gr2m] = 0.0;
   if constexpr (Model::grain_evaporation::has_gr2p) y[Sp::Gr2p] = 0.0;
 }
@@ -295,8 +355,16 @@ void apply_grain_release_to_start(const GrainRelease<Model>& rel, double h,
   if constexpr (Model::has_grain) grain_evap::release_start<Model>(rel, h, y);
 }
 
+// y += the metals the release moves over a width h from y (the targets of the
+// conservation projection are the step's start state plus this).
+template <class Model>
+void apply_grain_release_amount(const GrainRelease<Model>& rel, double h,
+                                std::array<double, Model::N_sp>& y) {
+  if constexpr (Model::has_grain) grain_evap::apply_release_amount<Model>(rel, h, y);
+}
+
 // After a call with complete evaporation: the remaining grain species to 0, their
-// net charge to the electrons (or to K+, from K).
+// net charge to the electrons (a positive one to K+, from K, as far as K reaches).
 template <class Model>
 void finish_grain_release(const GrainRelease<Model>& rel,
                           std::array<double, Model::N_sp>& y) {

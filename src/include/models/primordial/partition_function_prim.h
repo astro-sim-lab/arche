@@ -26,13 +26,13 @@
 
 #include "core/species_catalog.h"
 #include "core/state.h"
-#include "kinetics/partition_function.h"  // PfProvider, pf_eval, detail::H2_pf
+#include "kinetics/partition_function.h"  // PfProvider, pf_eval, detail::Bc16Spline
 #include "kinetics/topology.h"            // ReactionTable
 
 namespace arche {
 namespace pf_prim {
 
-// BC16 32-point tables (interpolated over detail::kTBC).
+// BC16 32-point tables on the detail::kTBC grid, and their splines.
 inline constexpr std::array<double, 32> kQH2p = {
     5.00000e-1, 5.00000e-1, 5.00000e-1, 5.00000e-1, 5.00000e-1, 5.00000e-1,
     5.00024e-1, 5.00921e-1, 5.15632e-1, 5.64397e-1, 7.65738e-1, 1.33880e+0,
@@ -62,6 +62,11 @@ inline constexpr std::array<double, 32> kQLiH = {
     6.95286e+2, 1.26125e+3, 2.06412e+3, 3.13695e+3, 4.53795e+3, 6.36625e+3,
     8.75776e+3, 1.18704e+4};
 
+inline const detail::Bc16Spline kSplH2p = detail::make_bc16_spline(kQH2p);
+inline const detail::Bc16Spline kSplHeHp = detail::make_bc16_spline(kQHeHp);
+inline const detail::Bc16Spline kSplLi = detail::make_bc16_spline(kQLi);
+inline const detail::Bc16Spline kSplLiH = detail::make_bc16_spline(kQLiH);
+
 // H (P09) — ground state 2, plus excited levels above 1000 K.
 inline double pf_H_analytic(double T_K) {
   constexpr double k_B = phys::k_B;
@@ -76,30 +81,32 @@ inline double pf_H_analytic(double T_K) {
   return q;
 }
 
-// H2 (Popovas & Jorgensen 2016 equilibrium fit, capped above 1000 K by the
-// BFM energy-level partition function).
+// H2 (Popovas & Jorgensen 2016 equilibrium fits).  The three fits switch
+// where neighbouring fits are equal (238.0 K and 1317.8 K), so z is
+// continuous.  Outside 10–2e4 K, the range of the fits, z is held at its end
+// value.
 inline double pf_H2_analytic(double T_K) {
-  double T2 = T_K * T_K, T3 = T2 * T_K, T4 = T3 * T_K, T5 = T4 * T_K;
+  const double T = std::min(std::max(T_K, 10.0), 2.0e4);
+  double T2 = T * T, T3 = T2 * T, T4 = T3 * T, T5 = T4 * T;
   double q;
-  if (T_K <= 200.0) {
-    q = 2.673071615415136e-1 - 3.495586051757211e-3 * T_K +
+  if (T <= 238.0) {
+    q = 2.673071615415136e-1 - 3.495586051757211e-3 * T +
         1.227901619954258e-4 * T2 - 5.776440695273789e-7 * T3 +
         9.251224490175610e-10 * T4;
-  } else if (T_K <= 1000.0) {
-    q = 1.410033600294133e-1 + 6.085738724141971e-3 * T_K -
+  } else if (T <= 1317.8) {
+    q = 1.410033600294133e-1 + 6.085738724141971e-3 * T -
         4.096994909866605e-7 * T2 + 4.220221708082499e-10 * T3 -
         8.790594164685680e-14 * T4;
   } else {
-    q = -9.661842638994980e-1 + 7.302127874247883e-3 * T_K -
+    q = -9.661842638994980e-1 + 7.302127874247883e-3 * T -
         6.760893004505151e-7 * T2 + 3.128741080316710e-10 * T3 -
         1.645206030945910e-14 * T4 + 2.788597060472472e-19 * T5;
-    q = std::min(q, detail::H2_pf(T_K));
   }
   return q;
 }
 
 // PfProvider descriptor for one canonical primordial species.  Numeric-table
-// species carry the divisor (nuclear-spin degeneracy removal) and floor; the
+// species carry the divisor (nuclear-spin degeneracy removal); the
 // table data itself is supplied at evaluation time from the model's slot.
 inline PfProvider prim_provider(SpId id) {
   switch (id) {
@@ -112,9 +119,9 @@ inline PfProvider prim_provider(SpId id) {
     case SpId::Hp:
       return pf_const(1.0);
     case SpId::H2p:
-      return pf_bc16(&kQH2p);
+      return pf_bc16(&kSplH2p);
     case SpId::H3p:
-      return pf_numeric(8.0, /*floor_one=*/true);
+      return pf_numeric(8.0);  // table referenced to the (J,G)=(1,1) level
     case SpId::Hm:
       return pf_const(1.0);
     case SpId::He:
@@ -124,7 +131,7 @@ inline PfProvider prim_provider(SpId id) {
     case SpId::Hepp:
       return pf_const(1.0);
     case SpId::HeHp:
-      return pf_bc16(&kQHeHp);
+      return pf_bc16(&kSplHeHp);
     case SpId::D:
       return pf_const(2.0);
     case SpId::HD:
@@ -136,9 +143,9 @@ inline PfProvider prim_provider(SpId id) {
     case SpId::Dm:
       return pf_const(1.0);
     case SpId::Li:
-      return pf_bc16(&kQLi);
+      return pf_bc16(&kSplLi);
     case SpId::LiH:
-      return pf_bc16(&kQLiH);
+      return pf_bc16(&kSplLiH);
     case SpId::Lip:
       return pf_const(1.0);
     case SpId::Lim:

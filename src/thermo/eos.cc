@@ -29,6 +29,15 @@ double c_H2(double T_K) {
   return out[0];
 }
 
+double e_H2(double T_K) {
+  thread_local ExactMemo<1, 1, 1> memo;
+  std::array<double, 1> out{};
+  if (memo.find({T_K}, out)) return out[0];
+  out[0] = detail::e_H2_eval(T_K);
+  memo.insert({T_K}, out);
+  return out[0];
+}
+
 namespace {
 
 // The specific internal energy at T = exp(L).  Every evaluation below goes through this
@@ -49,7 +58,7 @@ double bisect_log_T(const EosComposition& c, double e_cgs, double La,
   for (int it = 0; it < 80; ++it) {
     const double log_mid = 0.5 * (log_lo + log_hi);
     // The bracket is at full double precision once its midpoint rounds to an
-    // endpoint. Further c_H2() evaluations cannot refine either bound.
+    // endpoint. Further e_H2() evaluations cannot refine either bound.
     if (log_mid == log_lo || log_mid == log_hi) break;
     if (log_mid <= La) {
       log_lo = log_mid;
@@ -73,10 +82,7 @@ double bisect_log_T(const EosComposition& c, double e_cgs, double La,
 // e(exp Lb) above it, both by a relative margin of 1e-12.  e(T) increases with T, so
 // a midpoint at or below La lies below e_cgs and one at or above Lb above it wherever
 // the rounding error of the computed e stays below that margin; the bisection then
-// returns what the plain bisection returns.  The rounding error of c_H2 (and with it
-// of e) reaches ~1e-11 relative below 100 K, where the finite-difference rotational
-// heat capacity loses digits, so there the result can differ from the plain
-// bisection's at that level.  The centre comes from a secant iteration on
+// returns what the plain bisection returns.  The centre comes from a secant iteration on
 // ln e(exp L) - ln e_cgs.  False where no such bracket is found.
 bool margin_bracket(const EosComposition& c, double e_cgs, double& La,
                     double& Lb) {
@@ -171,18 +177,19 @@ double temperature_from_specific_internal_energy_bisection(
 
 template <class Model>
 double temperature_from_specific_internal_energy(
-    const std::array<double, Model::N_sp>& y, double e_cgs) noexcept {
+    const std::array<double, Model::N_sp>& y, double mass_factor_per_h_nucleus,
+    double e_cgs) noexcept {
   return temperature_from_specific_internal_energy(
-      make_eos_composition<Model>(y), e_cgs);
+      make_eos_composition<Model>(y, mass_factor_per_h_nucleus), e_cgs);
 }
 
 template double temperature_from_specific_internal_energy<Nakauchi2019>(
-    const std::array<double, Nakauchi2019::N_sp>&, double) noexcept;
+    const std::array<double, Nakauchi2019::N_sp>&, double, double) noexcept;
 template double temperature_from_specific_internal_energy<Nakauchi2019_Minimal>(
-    const std::array<double, Nakauchi2019_Minimal::N_sp>&, double) noexcept;
+    const std::array<double, Nakauchi2019_Minimal::N_sp>&, double, double) noexcept;
 template double temperature_from_specific_internal_energy<Nakauchi2021>(
-    const std::array<double, Nakauchi2021::N_sp>&, double) noexcept;
+    const std::array<double, Nakauchi2021::N_sp>&, double, double) noexcept;
 template double temperature_from_specific_internal_energy<Nakauchi2021_Minimal>(
-    const std::array<double, Nakauchi2021_Minimal::N_sp>&, double) noexcept;
+    const std::array<double, Nakauchi2021_Minimal::N_sp>&, double, double) noexcept;
 
 }  // namespace arche::thermo

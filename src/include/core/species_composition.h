@@ -227,5 +227,74 @@ inline constexpr int grain_count(SpId id) {
              : 0;
 }
 
+// ---------------------------------------------------------------------------
+// Mass numbers, for the mass per H nucleus of a composition (MassPerH::
+// Composition, core/state.h).
+//
+// kElementMassNumbers — nucleons per nucleus of each tracked element, in
+//   kElementNames order: the most abundant isotope (1H, 4He, 2H, 7Li, 12C, 16O,
+//   39K, 23Na, 24Mg).  The value is the nucleon count, not the atomic weight:
+//   m_p A is the mass these nucleons are given, as in the constant
+//   (1 + 4 y_He) m_p, which counts 1 per H and 4 per He.
+// mass_number — nucleons in one particle of a catalog species, summed over its
+//   nuclei.  The electron, the grain charge states (whose material is in the
+//   refractory species C_s, O_s, Mg_s, Na_s, K_s) and the grain-volume tracer
+//   Gr_v count 0.
+// mass_number_per_h — sum_i A_i y_i over a species set, in local index order:
+//   the mass per H nucleus in units of m_p when y is per H nucleus.  It is
+//   conserved by every reaction, since each reaction conserves the elements.
+// ---------------------------------------------------------------------------
+inline constexpr std::array<int, kNElements> kElementMassNumbers = {
+    {1, 4, 2, 7, 12, 16, 39, 23, 24}};
+// Index of He in kElementNames.
+inline constexpr int kElementHe = 1;
+static_assert(kElementNames[kElementHe][0] == 'H' &&
+                  kElementNames[kElementHe][1] == 'e' &&
+                  kElementNames[kElementHe][2] == '\0',
+              "kElementHe must index He");
+
+inline constexpr int mass_number(SpId id) {
+  const Composition c = composition_of(id);
+  int a = 0;
+  for (int e = 0; e < kNElements; ++e) a += c.n[e] * kElementMassNumbers[e];
+  return a;
+}
+
+static_assert(mass_number(SpId::H) == 1 && mass_number(SpId::He) == 4 &&
+                  mass_number(SpId::D) == 2 && mass_number(SpId::Li) == 7 &&
+                  mass_number(SpId::HD) == 3 && mass_number(SpId::e) == 0 &&
+                  mass_number(SpId::H2O_p) == 18 && mass_number(SpId::Gr) == 0 &&
+                  mass_number(SpId::Mg_s) == 24 && mass_number(SpId::Gr_v) == 0,
+              "mass numbers of the catalog species");
+
+template <class Set>
+inline constexpr std::array<double, Set::N> make_mass_number_array() {
+  std::array<double, Set::N> a{};
+  for (int i = 0; i < Set::N; ++i)
+    a[i] = static_cast<double>(mass_number(Set::canonical(i)));
+  return a;
+}
+
+template <class Set>
+inline double mass_number_per_h(const std::array<double, Set::N>& y) noexcept {
+  static constexpr std::array<double, Set::N> A = make_mass_number_array<Set>();
+  double m = 0.0;
+  for (int i = 0; i < Set::N; ++i) m += A[i] * y[i];
+  return m;
+}
+
+// element_total — sum_i n_e(i) y_i: the nuclei of element e (kElementNames
+// index) per H nucleus, over a species set in local index order.
+template <class Set>
+inline double element_total(const std::array<double, Set::N>& y,
+                            int e) noexcept {
+  double s = 0.0;
+  for (int i = 0; i < Set::N; ++i) {
+    const int n = composition_of(Set::canonical(i)).n[e];
+    if (n != 0) s += n * y[i];
+  }
+  return s;
+}
+
 }  // namespace composition
 }  // namespace arche
