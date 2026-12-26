@@ -33,14 +33,13 @@ ELEMENTS: Final[tuple[str, ...]] = ("He", "Li", "Na", "Mg", "H", "D", "C", "O", 
 STORAGE_ORDER: Final[tuple[str, ...]] = (
     "H", "He", "D", "Li", "C", "O", "K", "Na", "Mg")
 
-#: Two thresholds, not one, because the catalog's mass column mixes two error
-#: scales.  Measured on all 95 rows: the largest deviation attributable to the
-#: catalog's own rounding is 1.5e-3 amu (He++, tabulated as exactly 4.0), while
-#: a genuine mis-parse — dropping an H, reading "Na" as N+a — moves the mass by
-#: ~1 amu or more.  A single 5e-5 tolerance could not tell them apart and made
-#: this audit exit non-zero on a correct table, which is worse than useless as a
-#: gate.  So: report anything above ROUNDING_TOL, but FAIL only above PARSE_TOL.
-ROUNDING_TOL: Final[float] = 5.0e-5   # report (catalog rounding lives here)
+#: Two thresholds, because rounding and a mis-parse differ by orders of
+#: magnitude.  The catalog masses are rounded to at most 5 decimals, so the sum
+#: of the rounded atoms deviates from a molecule's or an ion's mass by at most
+#: 2.1e-5 amu on the 89 parsed rows (CH5+), while a genuine mis-parse — dropping an H, reading "Na" as N+a — moves the
+#: mass by ~1 amu or more.  So: report anything above ROUNDING_TOL (a mass that
+#: is not the sum of its atoms), but FAIL only above PARSE_TOL.
+ROUNDING_TOL: Final[float] = 5.0e-5   # report (not the sum of its atoms)
 PARSE_TOL: Final[float] = 0.5         # fail (a mis-parse cannot be this small)
 
 ROW_RE: Final = re.compile(r'\{SpId::(\w+),\s*"([^"]+)",\s*([0-9.]+)\}')
@@ -154,7 +153,7 @@ def main() -> int:
     print(f"mass mismatch, metal   : {len(metal_bad)}")
     for name, tab, calc in metal_bad:
         print(f"   {name:10s} catalog={tab:.5f} formula={calc:.5f} d={calc - tab:+.2e}")
-    print(f"mass mismatch, prim    : {len(prim_bad)}  (catalog rounding, see below)")
+    print(f"mass mismatch, prim    : {len(prim_bad)}")
     for name, tab, calc in prim_bad:
         print(f"   {name:10s} catalog={tab:.5f} formula={calc:.5f} d={calc - tab:+.2e}")
     gross = [b for b in bad_mass if abs(b[2] - b[1]) > PARSE_TOL]

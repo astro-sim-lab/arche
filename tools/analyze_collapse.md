@@ -55,6 +55,9 @@ python3 tools/analyze_collapse.py [primordial options] [metal options] [common o
 Each network produces up to 5 figures.  File names encode the parameter tags
 so multiple runs can coexist in the same output directory.
 
+The n_H axis runs from 0.1 to 10²¹ cm⁻³, the default stop density, or up to the decade
+in which a run that goes further ends.
+
 ### Primordial (saved to `--save`)
 
 | File | Contents |

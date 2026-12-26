@@ -60,7 +60,9 @@ At least one of `--h5dir`+`--cr-tag` (prim) or `--metal-h5dir`+`--metal-cr`+`--m
 | `--log-nH-max` | float | `23.0` | log₁₀(nH) upper edge |
 | `--log-nH-step` | float | `0.1` | Bin width in log₁₀(nH) |
 
-The default grid produces 50 bins spanning nH = 10⁻² … 10²³ cm⁻³.
+The default grid produces 250 bins (step 0.1 dex) spanning nH = 10⁻² … 10²³ cm⁻³.
+A run that ends at the default `*_XNH_STOP` = 10²¹ cm⁻³ leaves the 20 bins above it empty
+(`NaN`); `--log-nH-max 21` drops them.
 
 ---
 
