@@ -175,3 +175,19 @@ endif()
 
 # --- applications ---
 add_subdirectory(src)
+
+# --- tests of the ff_gamma collapse mode (tests/ff_gamma/) and of the public
+# API (tests/api/); not built by default, run with tools/ci/run_ff_gamma.sh and
+# tools/ci/run_api.sh.  Only when ARCHE is the top-level project, so that an
+# embedding project gets no test targets.
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    add_subdirectory(tests/ff_gamma)
+    add_subdirectory(tests/api)
+endif()
+
+# --- tests (CTest) ---
+option(ARCHE_BUILD_TESTS "Build CTest regression tests (tests/)" OFF)
+if(ARCHE_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

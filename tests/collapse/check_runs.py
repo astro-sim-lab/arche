@@ -12,7 +12,8 @@ Per cell (FAIL unless stated):
   J4  wall time: above the gate -> FAIL (J1, killed); above the report
       threshold -> WARN.
 Across cells of one build:
-  G3  metal full (mf) at Z = 0 vs primordial full (zeta 0, f_ret 1, z 20):
+  G3  metal full (mf) at Z = 0 vs primordial full (zeta 0, f_ret 1, z 20, with
+      the continuum choices of the grain models, cells.G3_REFERENCE_ENV):
       max |dlog10 T| <= 1e-4 dex on the common log n_H range.  mf contains the
       primordial full network, so the two must agree at Z = 0.  The metal
       minimal network (mm) is a different reduction (neither pf nor pm is a
@@ -260,7 +261,7 @@ def check_build(dirs: list[Path]) -> Report:
         classify(rep, name, fails)
         rep.warns += [f"{name}: {w}" for w in warns]
 
-    g3 = [r for r in cells.values() if r["group"] == "G3"]
+    g3 = [r for r in cells.values() if r["group"] == "G3" and r["network"] in ("mf", "mm")]
     if g3:
         ref = cells.get(G3_REFERENCE)
         for r in g3:

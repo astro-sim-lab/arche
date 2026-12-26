@@ -43,10 +43,13 @@ from cells import BINARIES, Cell, grid, select  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Reference machine: Intel Core i5-12600KF (6 P-cores), WSL2, g++ 11.4.0 Release
-# -march=x86-64-v3, calibration cell run 1-4 times concurrently: median 4.2-4.4 s
-# (2026-11-03).  At 8 and 16 concurrent runs the median grows to 5.2 s and 7.4 s;
-# calibrating at the same concurrency as the cells carries that into the scale.
-CALIB_REF_SEC = 4.3
+# -march=x86-64-v3, calibration cell run 1-4 times concurrently: median 6.9-7.3 s
+# (2026-12-04, default models, h2heat_ncr = cascade).  At 8 and 16 concurrent runs
+# the median grows to 8.9 s and 12.2 s; calibrating at the same concurrency as the
+# cells carries that into the scale.  The value is the cost of the calibration
+# cell with the default models: measure it again when a change of the defaults
+# changes that cost, or the scale takes the change for the speed of the machine.
+CALIB_REF_SEC = 7.2
 
 EXIT_RE = re.compile(r"=== EXIT code=(\d+): (.*) ===")
 CONS_RE = re.compile(r"=== CONSERVATION rows=\d+ projected=(\d+)/(\d+)")

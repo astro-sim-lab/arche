@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Shingo Hirano and Sho Higashi
 # Licensed under the MIT found in the
 # https://github.com/astro-sim-lab/arche/blob/main/LICENSE
-"""Collapse test cells: the grid G (160 cells) and its subset S (16 cells).
+"""Collapse test cells: the grid G (161 cells) and its subset S (16 cells).
 
 Every cell is a one-zone collapse that must reach n_H = 1e23 cm^-3 normally.
 The cells cover the code paths of the four networks with initial parameters
@@ -9,7 +9,9 @@ that can occur physically:
 
   G1  primordial  {pf, pm} x zeta {0, 1e-17, 1e-15} x f_ret {1, 3, 10}, z = 20
   G2  metal       {mf, mm} x Z {1, ..., 1e-6} x zeta {0, 1e-17, 1e-15} x f_ret {1, 3, 10}, z = 0
-  G3  metal, Z=0  {mf, mm} x zeta 0, z = 20 (compared with pf, zeta 0, f_ret 1, z = 20)
+  G3  metal, Z=0  {mf, mm} x zeta 0, z = 20, and their reference: pf, zeta 0,
+                  f_ret 1, z = 20 with the continuum choices of the grain models
+                  (G3_REFERENCE_ENV)
   G4  prim. LW    {pf, pm} x J_LW21 {1e3, 1e4, 1e5} x f_ret {1, 3}, zeta 0, z = 20
   G5  metal LW    {mf, mm} x Z 1e-3 x J_LW21 1e5, zeta 0
 
@@ -73,6 +75,7 @@ class Cell:
     jlw21: float
     redshift: float
     subset_s: bool
+    extra_env: tuple[tuple[str, str], ...] = ()  # further variables of this cell
 
     @property
     def is_metal(self) -> bool:
@@ -103,6 +106,7 @@ class Cell:
         if self.is_metal:
             assert self.z_metal is not None
             env["METAL_Z_METAL"] = _tag(self.z_metal)
+        env.update(self.extra_env)
         return env
 
     def params(self) -> dict[str, object]:
@@ -115,11 +119,27 @@ class Cell:
             "jlw21": self.jlw21,
             "redshift": self.redshift,
             "subset_s": self.subset_s,
+            "extra_env": dict(self.extra_env),
         }
 
 
 def _prim(group: str, net: Network, zeta: float, f_ret: float, jlw21: float, s: bool) -> Cell:
     return Cell(group, net, zeta, f_ret, None, jlw21, Z_HIGH, s)
+
+
+# Continuum choices of the reference of G3.  The metal networks use the LTE table
+# and the step escape fraction for the gas continuum at every Z (also at Z = 0);
+# the primordial default is the emission and the optical depth at the actual
+# abundances with the smooth escape fraction.  The reference pf cell takes the
+# metal networks' choices so that both sides have the same physics.
+G3_REFERENCE_ENV: tuple[tuple[str, str], ...] = (
+    ("PRIM_CONT_ESCAPE", "step"),
+    ("PRIM_CONT_EMISSION", "lte_table"),
+)
+
+
+def _g3_reference() -> Cell:
+    return Cell("G3", "pf", 0.0, 1.0, None, 0.0, Z_HIGH, False, G3_REFERENCE_ENV)
 
 
 def grid() -> list[Cell]:
@@ -140,6 +160,7 @@ def grid() -> list[Cell]:
                     cells.append(Cell("G2", net, zeta, f_ret, z_metal, 0.0, 0.0, s))
     for net in metal:  # G3
         cells.append(Cell("G3", net, 0.0, 1.0, 0.0, 0.0, Z_HIGH, False))
+    cells.append(_g3_reference())
     for net in prim:  # G4
         for jlw21 in JLW21S:
             for f_ret in (1.0, 3.0):
@@ -150,7 +171,7 @@ def grid() -> list[Cell]:
 
 
 def select(subset: str) -> list[Cell]:
-    """subset 'G' (all 160 cells) or 'S' (16 cells)."""
+    """subset 'G' (all 161 cells) or 'S' (16 cells)."""
     cells = grid()
     if subset == "G":
         return cells
@@ -160,7 +181,7 @@ def select(subset: str) -> list[Cell]:
 
 
 # The G3 cells are compared with this primordial cell (same physics at Z = 0).
-G3_REFERENCE = _prim("G1", "pf", 0.0, 1.0, 0.0, True).name
+G3_REFERENCE = _g3_reference().name
 
 if __name__ == "__main__":
     g = grid()
