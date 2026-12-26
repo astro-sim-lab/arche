@@ -1,5 +1,6 @@
 add_executable(metal_chem main.cc)
 target_link_libraries(metal_chem PRIVATE arche::arche)
+target_include_directories(metal_chem PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../common)
 
 target_compile_definitions(metal_chem PRIVATE
     METAL_CHEM_TABLE="data/metal_grain.h5"

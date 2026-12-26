@@ -29,7 +29,7 @@ constexpr double kSigmaB = arche::phys::sigma_B;  // [erg cm^-2 s^-1 K^-4]
 constexpr double kTCMB0 = 2.725;  // CMB temperature at z=0 [K]
 
 // ─── CR attenuation ──────────────────────────────────────────────────────────
-// Primary attenuation column density [g cm^-2]
+// Primary attenuation column [g cm^-2], Higuchi et al. (2018), eq. (2).
 constexpr double kCrAttenuColDens = 96.0;
 
 // ─── Integration control defaults ────────────────────────────────────────────
@@ -40,9 +40,20 @@ constexpr double kDtFactorChem =
 constexpr double kDtFactorInit =
     1.0e-8;                          // timestep fraction during initial phase
 constexpr int kNInitSteps = 10;      // number of initial short-timestep steps
-constexpr double kXnHStop = 1.0e23;  // density ceiling [cm^-3]
+constexpr double kXnHStop = 1.0e21;  // density ceiling [cm^-3]; see docs/physics/01_collapse_dynamics.md 1.2.4
+// Largest change of log10 T_K or log10 e allowed in one step [dex].  A step
+// beyond it ends the run as NonPhysical.  Measured largest healthy one-step
+// change at the default kDtFactor: 2.4e-2 dex (collapse test grid, 161 cells;
+// zeta = 1e-15 s^-1, nH = 0.1 cm^-3); 4.4e-2 dex with the adiabatic *_FF_GAMMA source.  The limit
+// keeps a margin of at least 10 over these (>= 0.44 dex) and stays below
+// 0.59 dex, the full range composition alone can move T_K at fixed e (heat
+// capacity per H nucleus between 0.875 and 3.375 k_B for H/He gas).  A safety
+// test for the default step size.
+// See docs/output_schema.md, "Exit codes".
+constexpr double kMaxStepDlog10 = 0.5;
 // HDF5 output stride: write every N-th step.  Shared by both models.
 constexpr int kOutputStride = 10;
+constexpr int kOutputSchemaVersion = 3;
 // Maximum integration steps before MaxIter exit.  Shared by both models.
 constexpr int kItMax = 1000000;
 
@@ -65,11 +76,13 @@ constexpr double kZmetal = 0.0;  // metallicity [Z_sun] (metal_grain only)
 // written to stdout and HDF5 attributes is fixed by to_exit_code(), not by the
 // enum order: code 2 is unused.
 enum class ExitReason {
-  Normal,   // 0: nH >= kXnHStop     (density ceiling reached — expected end)
+  Normal,   // 0: nH >  kXnHStop     (density ceiling reached — expected end)
   MaxIter,  // 1: it  >  max_iter     (step limit hit before density ceiling)
   NegEnergy,     // 3: e  <= 0             (internal energy went non-positive)
-  NonFinite,     // 4: NaN/Inf in nH or T_K
+  NonFinite,     // 4: NaN/Inf in nH, T_K, e or nH_stop
   SolverFailed,  // 5: chem_full_step returned solver_failed
+  NonPhysical,   // 6: T_K <= 0, or log10 T_K / log10 e changed by more than
+                 // kMaxStepDlog10 in one step
 };
 
 // Normalise a numeric string to the canonical tag form used in filenames.
