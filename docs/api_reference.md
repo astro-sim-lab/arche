@@ -85,20 +85,69 @@ in `y[]`, the reaction count, and which HDF5 table file it loads.
 species of the model (`C_s`, `O_s`, `Mg_s`; the full network also `Na_s`, `K_s`),
 counted as their element by the conservation projection, and `Gr_v` is the
 smallest grain volume reached so far relative to the volume at T → 0 (0 = not yet
-set: the first step sets it from the grain temperature and releases nothing).
+set). Where it is not set, the first step sets it to the volume at the grain
+temperature T_gr and releases nothing if T_gr < 0.975 T_pyr (T_pyr: the
+vaporization temperature of pyroxene). At or above 0.975 T_pyr it sets it to the
+volume at 0.975 T_pyr and releases from there: the grains and the locked metals
+of the input are taken as those at the onset of the release. If the input is what
+is left at T_gr, set `Gr_v` to `vol_gr(rho, T_gr) / vol_gr(rho, 0)` instead.
 Each `chem_full_step` releases, from its input state, the fraction of the locked
 metals that the grain volume lost since `Gr_v` (once the grain temperature
 T_gr ≥ 0.975 T_pyr), at a constant rate over the interval, and removes the grain
 species of every charge state in proportion to the volume, their net charge going
 to the electrons (full network, while the metals are released: a net positive
-charge to K⁺). The release is irreversible. The caller sets the locked amounts
-initially (e.g. element abundance × (1 − gas fraction)) and carries all these
-species like the others; see `solve/grain_evaporation.h`.
+charge to K⁺, as far as the neutral K reaches). The release is irreversible. The
+caller sets the locked amounts initially (e.g. element abundance × (1 − gas
+fraction)) and carries all these species like the others; see
+`solve/grain_evaporation.h`.
 
 The two minimal models are reachable from C++ via the `prim_minimal_*` /
 `metal_minimal_*` entry points and from both C++ and C via the **name registry**
 (§7.3). The fixed-enum C ABI (`arche_*_prim` / `arche_*_metal`) covers only the
 23- and 95-species networks.
+
+### Gas temperature and density
+
+The four Nakauchi models describe the chemistry and thermal evolution of
+collapsing star-forming gas. Use the published collapse tracks and the domains
+of the processes that dominate the local thermal balance to assess a cell.
+
+| Process | Models | Source or table temperature [K] | Other conditions |
+|---|---|---:|---|
+| H₂ line cooling, low density | All | H and He collisions 10–6,000, H₂ collisions 100–6,000, H⁺ and e⁻ collisions 10–10,000 | Glover & Abel (2008), Table 8; Glover (2015a), eqs. A1–A3 for H⁺ and e⁻ (e⁻ below 80.86 K from Glover & Abel 2008, Table 8) |
+| H₂ line cooling, LTE | All | 100–10,000 | Glover (2015b), §4.1.2, eq. (30). Below 100 K the LTE coefficient uses its endpoint with Boltzmann suppression. |
+| HD line cooling and partition function | All | LTE fit 10–10,000, partition table 2–6,000 | The default HD cooling density transition was calibrated over 100–1,000 K and 1–10⁸ cm⁻³. |
+| CO line cooling | Metal | 10–2,000 | Omukai et al. (2010), Table 2. The implementation adds 3 K and 6 K points. |
+| OH line cooling | Metal | 30–600 | Omukai et al. (2010), Table 3. Check this interval where OH contributes appreciably. |
+| H₂O line cooling | Metal | 10–4,000 | Implementation tables with cold and warm branches joined at 100 K. |
+| C I and O I fine-structure cooling, H collisions | Metal | C I 5–1,000, O I 30–1,000 | Abrahamsson et al. (2007), eq. (1) and Tables 2–4 |
+| Composition-dependent continuum emission | Primordial | 500–20,000, H⁻ free-free 900–20,000 | Matsukoba et al. (2019), Appendix A.1, for the fitted terms. |
+| LTE gas opacity | Metal by default, optional for primordial | 750–7,000 (Planck), 8,000–10⁶ (OPAL Rosseland) | The density axis is log₁₀[ρ/(T/10⁶ K)³] with ρ in g cm⁻³. Gas opacity is zero below the lower table edge of −5. |
+
+The default primordial run (`run_collapse.sh` with `params/default.conf`,
+ζ₀ = 0) starts at (100 K, 0.1 cm⁻³), passes through a few hundred K in the
+H₂-cooling phase and reaches about 10⁴ K near 10²¹ cm⁻³, where the step takes
+the Saha branch (above 10¹⁸ cm⁻³ at ζ₀ = 0). Nakauchi et al.
+(2019), Fig. 1, shows the published track. The 6,000 K endpoint applies to
+specific molecular terms. Use the continuum domains as the gas heats at high
+density.
+
+For metal-enriched gas, about 100–1,000 K is a guide for the line-cooling
+regime. The published tracks start at (100 K, 1 cm⁻³). Grain thermionic
+emission becomes important around (1,000 K, 10¹⁵ cm⁻³), and the hotter
+high-density phase reaches about 2,000 K at densities of order 10¹⁶–10¹⁷
+cm⁻³ as H₂ dissociation cools the gas. The density at that stage depends on
+metallicity. See Nakauchi et al. (2021), §§2.2 and 3.1 and Figs. 1–2. The
+600 K OH endpoint constrains the OH contribution.
+
+The default kinetic network can switch to Saha equilibrium above 10¹⁸ cm⁻³,
+subject to the non-thermal ionisation criterion. Individual coefficients may
+be held at their endpoints, extrapolated, or set to zero outside their source
+domains. General hot-plasma use at 10⁵–10⁸ K remains unvalidated for all four
+models. The Minimal networks omit the forward H and He collisional ionisation
+channels. The C step functions apply no physical temperature or density range
+check. Check the return code for API errors and `solver_failed` for
+integration failures.
 
 ---
 
@@ -322,33 +371,42 @@ of `y[]` and count toward their elements, so the metal networks conserve the
 **gas + dust** total of each element, including over the grain evaporation that
 releases those metals inside the call (`solve/grain_evaporation.h`).
 
-Measured element conservation, from the `y` dataset and its `species` attribute
-of the collapse applications (icpx 2025.0 Release, ζ = 1e-17 s⁻¹,
-`nH` = 0.1 → 1e23 cm⁻³): the largest relative deviation of an element total from
-its initial value is 4.4e-16 for `Nakauchi2019` and 7.1e-15 for `Nakauchi2021` at
-Z = 1e-3 and Z = 1 (the Mg, Na and K rows; H, He, D, Li, C and O stay ≤ 8.9e-16).
-The net charge stays ≤ 8.4e-16 of the positive charge.
+Over a collapse run the element totals stay at their initial values to rounding.
+The collapse tests (`tests/collapse/check_runs.py`) require that every step is
+projected and that the net charge stays ≤ 1e-14 of the charge carried
+(`charge_imbal`).
 
 Pass a charge-neutral state (e.g. `y[e] ≈ y[H+] + y[He+] + …`). Over any fluid
 cell a plasma can hold a net charge of only (λ_D / L)² of its electrons, with
 λ_D = 6.90 cm (T/K)^½ (n_e/cm⁻³)^−½ the Debye length, so a charged input is a
 numerical defect of the caller's state, not physics. The projection that
 neutralises it shifts every species by at most 1e-2 of itself
-(`conservation::kMaxRelShift`). A species of charge q moves by q times the
+(`conservation::kMaxRelShift`), except for the absolute exception described below.
+A species of charge q moves by q times the
 electrons' share, and multiply charged species count even when they are absent, so
 it neutralises a net charge up to (1e-2 / max|q|) · Σ qᵢ² yᵢ: 3.33e-3 of it for
-`Nakauchi2019` (Li³⁺) and 1e-2 for `Nakauchi2019_Minimal`. `chem_full_step` treats
-a charged input in four ways:
+`Nakauchi2019` (Li³⁺) and 1e-2 for `Nakauchi2019_Minimal`. A move of at most
+1e-16 per H nucleus (`conservation::kMaxAbsShift`, two decades under the default
+`atol`) is applied even where it exceeds 1e-2 of the species: the relative bound means
+nothing for a species far below `atol`, whose residuals of 1e-30..1e-22 would
+otherwise make every repair exceed it. A species of at most 1e-16 that the repair
+would make negative is set to zero. `chem_full_step` treats a charged input in five
+ways:
 
 - Neutralisable, and neutralising it would move no abundance by more than its
-  error weight: the input is integrated as given, and the steps' own projections
-  remove the imbalance.
+  error weight, nor by more than 1e-2 of itself: the input is integrated as given,
+  and the steps' own projections remove the imbalance.
+- Neutralisable within the error weights, but by more than 1e-2 of a species, e.g. an
+  excess of 1e-17 electrons without ions: the input is projected before the first
+  internal step, and `input_neutralized` stays `false`.
 - Neutralisable, with a larger repair: the input is projected once onto zero net
   charge (element totals kept) before the first internal step.
   `status.input_neutralized` (C: `input_neutralized`) is then `true`.
 - Not neutralisable, but |net charge| ≤ `atol`: the net charge is moved onto the
-  electrons (`y[e] += Σ qᵢ yᵢ`), which carry no element. The change is at most
-  `atol`, inside every error weight, and `input_neutralized` stays `false`.
+  electrons (`y[e] += Σ qᵢ yᵢ`), which carry no element. Where they are too few (an
+  excess of H⁻ or of negative grains), the input is projected with `atol` in place of
+  the 1e-16. The change is at most `atol`, inside every error weight, and
+  `input_neutralized` stays `false`.
 - Otherwise: `std::invalid_argument` (C: `ARCHE_ERR_INVALID_ARGUMENT`), and the
   cell is not modified.
 
@@ -396,15 +454,89 @@ values in and read the new ones out.
 | `zeta` | s⁻¹ | CR ionization rate. **Ignored by `chem_full_step` — it is overwritten by `shield.zeta`.** |
 | `T_rad` | K | radiation (CMB) temperature, e.g. `2.725·(1+z)`. Must be finite > 0. |
 | `T_gr_K` | K | grain-temperature warm-start seed (metal only); the *solved* value comes back in `ChemFullRates::T_gr_K`. |
-| `Z_metal` | Z⊙ | metallicity (metal only). |
+| `Z_metal` | Z⊙ | metallicity (metal only): the factor on the solar abundances per H nucleus, for the metals and the dust alike; the per-gram grain opacity is converted with m_H,const / m_H (docs/parameters.md, Mass per H nucleus). |
 | `rtol`, `atol`, `rtol_T` | — | error-control weights of the integrator: `atol + rtol·|y_i|` per abundance (per H nucleus, the same `atol` for every species) and `rtol_T·T`; defaults `1e-4`, `1e-14`, `1e-4`. |
 | `internal_max_steps` | — | attempted internal steps per call (accepted + rejected); default `100000`. |
 | `internal_max_step` | s | upper bound on the internal step width; default `+inf` (no bound). |
 | `saha_nonthermal_tol`, `use_saha`, `saha_threshold_nH` | — | the Saha regime above `saha_threshold_nH` (default `1e18`), with non-thermal ionisation only where it moves `y_e` at the Saha state by at most `saha_nonthermal_tol` (default `1e-3`). |
 | `J_H2`, `J_H2O`, `J_tot`, `H`, `H2`, `He` | — | filled by the kernel; leave 0. |
+| `mass_per_h` | — | mass per H nucleus m_H (ρ = n_H m_H): `MassPerH::Constant` (default, `(1 + 4·8.33e-2) m_p`, bit-identical to earlier versions) or `MassPerH::Composition` (`m_p Σ_i A_i y_i` of the input `y`, `A_i` the nucleons of species i; computed once per call). It sets the per-mass quantities `e`, `Λ`, `Γ`, `mu` of the step. Another value: `std::invalid_argument`. See `docs/parameters.md` (Mass per H nucleus). |
+| `mass_factor_per_h_nucleus` | — | m_H / m_p of the call: filled by the kernel from `mass_per_h` and `y`; leave it. |
+| `integrator` | — | time discretisation of the network steps: `Integrator::BackwardEuler` (default; backward Euler with the step doubling below) or `Integrator::BackwardEulerBDF2`. With `BackwardEulerBDF2` a call starts with backward Euler; when backward Euler has made three attempts, at least one accepted, without finishing `dt`, the rest of the call is variable-step BDF of order 1–2 from backward Euler's last accepted step (local error from the difference of the solution and the predictor, with `rtol` and `rtol_T` times 0.1; the radiative term at the step's end state; the same projection after each step). A BDF step whose second-order base has an abundance below `-atol`, or that ends across `T_rad`, is taken first order. The Saha regime, two failed BDF solves in a row and (with `ARCHE_XRAY`) a non-zero `zeta_X` leave the call, or its rest, to backward Euler. Before its first accepted step, backward Euler with `BackwardEulerBDF2` shortens an attempt that its local error refused a second time in a row by a further factor of 10 (it needs only one accepted step before the hand-over). A call that backward Euler finishes in three attempts without two such refusals in a row gives the same result with either. Another value: `std::invalid_argument`. An option for calls that need many steps (e.g. a fluid step that moved T by a few per cent); not a replacement (see `docs/parameters.md`; the method: [numerics, §5.1.1](numerics/05_optional_integrators.md)). |
+| `grain_balance` | — | `GrainBalance::EmitterField` (default) or `GrainBalance::TgasField` (the default before): the energy balance that sets the grain temperature (`cooling/cooling_grain.h`). `TgasField` has the grains also absorb a radiation field at the gas temperature, κ T_gas⁴ (1 − e^−τ), and leaves every product bit-identical to earlier versions; since the grain cooling of the gas `Lambda_gr` is the whole grain emission, that absorbed heat is also removed from the gas although no term of the model supplies it. `EmitterField` makes the field from what emits, the gas at T_gas and the grains at T_gr, diluted by 1 − β (β the continuum escape fraction); within the grey single-field approximation `Lambda_gr` is then exactly the heat the gas gives the grains. The `Lambda_gr` expression is the same for both. Read only by models with grains (`Nakauchi2021`, `Nakauchi2021_Minimal`), in every evaluation of either `integrator`. Any other value, the enumerator `Omukai2005` included (disabled as a choice), makes `chem_full_step` throw `std::invalid_argument` for those models. Balances, energy bookkeeping and limits: `docs/parameters.md`, **Grain energy balance**. C ABI: `ArcheChemParams::grain_balance` (`ARCHE_GRAIN_BALANCE_*`). |
+| `photo_reverse_field` | — | `PhotoReverseField::Mix` (default) or `PhotoReverseField::Tgas` (the default before): the radiation field in the detailed-balance reverse of the photon-emitting reactions (`kinetics/photo_reverse_field.h`, `models/rate_kernel.h`). `Tgas` gives (1 − e^−τ) k_f(T_gas) K(T_gas) and leaves every coefficient bit-identical to earlier versions; `Mix` gives (1 − e^−τ) [w_gas k_f(T_gas) K(T_gas) + w_gr R_gr], R_gr = k_f(T_gr) K(T_gr) capped by k_f(T_gas) K(T_gas) when T_gr < T_gas, w_gr = κ_gr / (κ_gas + κ_gr) (the source function of `GrainBalance::EmitterField`, with the dilution 1 − e^−τ instead of 1 − β), and changes no other coefficient; it equals `Tgas` bit for bit where T_gr = T_gas. Read only by `Nakauchi2021` and `Nakauchi2021_Minimal`, in every rate evaluation of either `integrator`; a value outside the enumeration makes `chem_full_step` throw `std::invalid_argument` for models with grains. `docs/parameters.md`, **Photon reverse field**. C ABI: `ArcheChemParams::photo_reverse_field` (`ARCHE_PHOTO_REVERSE_FIELD_*`). |
+| `h2heat_ncr` | — | `H2HeatNcr::Cascade` (default), `Omukai2000` (the default before), `Lique2015`, `Lique2015Extrap` or `Lique2015L20`: the critical density n_cr in the heating fraction f = 1 / (1 + n_cr/nH) of the H₂ formation energy below nH = 1e13 cm⁻³ (`cooling/h2_formation_heating.h`). `Omukai2000` is Omukai 2000 eq. 23 and leaves every product bit-identical to earlier versions; `Lique2015` replaces its H-collision term with the v = 2 de-excitation rate coefficients of Lique 2015 (supplementary data, all final states, rotational-LTE average over the initial j); `Lique2015Extrap` and `Lique2015L20` are sensitivity options. The four single-step choices keep the radiative model of Hollenbach & McKee 1979 (one step from v = 2); `Cascade` instead solves a 15-level vibrational cascade at run time, per formation channel (`cooling/h2_formation_cascade.h`, sub-options in `h2heat_cascade`). Lique 2015 has no data below 100 K, and between 277 K and 1673 K `Lique2015` gives less heating than `Omukai2000`. Read by every model, in every evaluation of either `integrator`. A value outside the enumeration (only reachable by a cast) makes `chem_full_step` throw `std::invalid_argument`. Formulas, tables and limits: `docs/parameters.md`, **H2 formation heating**. C ABI: `ArcheChemParams::h2heat_ncr` (`ARCHE_H2HEAT_NCR_*`). |
+| `h2heat_cascade` | — | `H2HeatCascade{}`: sub-options of `h2heat_ncr = Cascade` (`split`, `grain`, `highv`, `rot`, `xrot`, `grain_weights`, `lowt`; defaults nascent, silicate, copy_v3, lte, cooling, (0.5, 0, 0.5) used only with `grain = Mix`, fix). Read only under `Cascade`; there, a value outside an enumeration or weights that are negative, non-finite or do not sum to 1 within 1e-12 (for `Mix`) make `chem_full_step` throw `std::invalid_argument`. Definitions: `docs/parameters.md`, **H2 formation heating** (vibrational cascade). Not in the C ABI: a C host with `h2heat_ncr = ARCHE_H2HEAT_NCR_CASCADE` gets these defaults. |
+| `water_chain_rate22` | — | `false` (default) keeps the coefficients of reactions 348, 377, 410 (H₂ + O⁺, OH⁺, H₂O⁺) and every coefficient bit-identical to earlier versions; `true` uses the UMIST RATE22 values (1.35e-9, 1.27e-9 (T/300)^0.18, 9.70e-10 cm³ s⁻¹, applied at every temperature), with the detailed-balance reverses following (`models/metal_grain/reaction_metal.h`). Read only by `Nakauchi2021` and `Nakauchi2021_Minimal`; every other model ignores it. `docs/parameters.md`, **Water-chain ion reactions**. Not in the C ABI: a C host gets `false`. |
+| `fs_coef` | — | `FsCollisionCoef{}`: the collision coefficients of the O I and C I fine-structure cooling (`cooling/fs_collision_coef.h`, `cooling/cooling_molecular.h`). Fields `oi_h` (`OiHCoef::Abrahamsson2007` default, `Lique2018`, `Lique2018Lamda`, `Vieira2017`), `ci_h` (`CiHCoef::Abrahamsson2007` default, `Yan2023`), `h2` (`FsH2Coef::Rule` default, `Quantum`), `electron` (`FsElectronCoef::Proton` default, `Quantum`), `he` (`FsHe::Off` default, `On`). The defaults leave every product bit-identical to earlier versions; `he = On` uses `y[He]`. Read only by models with metal line cooling (`Nakauchi2021`, `Nakauchi2021_Minimal`), in every evaluation of either `integrator`; a value outside an enumeration (only reachable by a cast) makes `chem_full_step` throw `std::invalid_argument` for those models. Sources, tables and limits: `docs/parameters.md`, **O I and C I fine-structure collision coefficients**. Not in the C ABI: a C host gets the defaults. |
+| `solver` | — | chemistry integrator `ChemSolver`: `backward_euler_adaptive` (default; error-controlled backward Euler), `backward_euler_one_step_checked` (one backward-Euler step per call without an error estimate, redone with `backward_euler_adaptive` when a check of the call's change fails; primordial models without grains), `per_species_substep` (per-species first-order backward-difference sub-steps of Anninos et al. 1997, no error estimate; not for grain models or J_LW21 > 0), `rosenbrock_rodas3` (RODAS3 with embedded error control on (y, e); the LW channels as first-order sinks in its rate form, outside the chemistry heat; not for grain models). C API: `ARCHE_SOLVER_BACKWARD_EULER_ADAPTIVE` = 0, `ARCHE_SOLVER_PER_SPECIES_SUBSTEP` = 2, `ARCHE_SOLVER_ROSENBROCK_RODAS3` = 3, `ARCHE_SOLVER_BACKWARD_EULER_ONE_STEP_CHECKED` = 4. Another value: `std::invalid_argument`. See `docs/parameters.md` (`PRIM_SOLVER`) and, for the methods, [numerics, Chapter 5](numerics/05_optional_integrators.md). |
+| `check_dlog_y`, `check_dlog_T`, `check_T_min`, `check_dlog_T_cold`, `check_dlog_y_HD` | dex, dex, K, dex, dex | `backward_euler_one_step_checked`: fall back to `backward_euler_adaptive` when y(H₂), y(e) or y(HD) changed by more than `check_dlog_y` (default `0.05`; `check_dlog_y` acts on y(H₂) and y(e) only; y(HD) is held to `check_dlog_y_HD` alone, default `0.025`, also when it is larger than `check_dlog_y`) or T by more than `check_dlog_T` (default `0.005`) over the call where max(T at the start, T at the end of the call) ≥ `check_T_min` (default `1000` K; `0` = at every T), and by more than `check_dlog_T_cold` (default `0.02`) below it; an end T that is not finite and positive always falls back; the four bounds finite and > 0, `check_T_min` finite and ≥ 0, else `std::invalid_argument`. `check_dlog_T_cold = 1e30` removes the T bound below `check_T_min`. In `ArcheChemParams` after `substep_max_n_nuclei` (offsets 192–224 on 64-bit ABIs). `ArcheChemFullRates::check_fallbacks` and `check_fallbacks_failed` (appended after `last_failure_run_h`, offsets 368 and 372) carry `SolveStatus::check_fallbacks` and `check_fallbacks_failed`. The other `SolveStatus` fields of a call that fell back are those of the redo alone (bit for bit as `backward_euler_adaptive`): the attempts and Newton iterations of the discarded one step are not counted, so they understate the work of such a call, whose wall time includes them. **ABI note:** both structs grew on 64-bit ABIs (`ArcheChemParams` from 176 to 248 bytes: to 232 with `solver` and the seven `double`s, to 248 with `cont_emission`, `cont_escape`, `lw_cross_shield` and `photo_reverse_levels`; offsets below; `ArcheChemFullRates` from 368 to 376 bytes with the two counters); a C / Fortran / `ctypes` host built against the older header allocates less than `arche_chem_params_init` and the step functions write, so it must be rebuilt against this header. The sizes and offsets are asserted in `tests/api/api_capi.c`. |
+| `substep_eps`, `substep_max_n_nuclei` | —, cm⁻³ | `per_species_substep`: sub-step factor ε (default `0.05`) and the ρ/m_p above which the call uses `backward_euler_adaptive` (default `1e14`; ρ with the mass per H nucleus that `mass_per_h` sets). |
+| `cont_emission` | — | gas continuum emission and depth `ContEmission`: `model_default` (default: `abundances_tau` for the models without grains, `lte_table` for the grain models), `abundances_tau` (thin emissivities of Matsukoba et al. 2019 at the cell's abundances, and the depth τ_cont = (κ_P κ_R)^½ × column from the Planck and Rosseland means at the cell's abundances, `cooling/gas_opacity.h`, for the continuum escape, the H₂/HD line attenuation and the photo reverses, set to 0 where its upper bound (κ_P κ_A)^½ × column is below 10⁻⁵ and weighted smoothly up to 10⁻⁴; `ChemFullRates::k_gas` = (κ_P κ_R)^½ at the end state, `tau_cnt` the depth used, so `tau_cnt` = `k_gas` × column only where the bound is ≥ 10⁻⁴), `abundances` (the emission alone; depth from the table) or `lte_table` (the table for both). **Default change**: until `abundances_tau` the default was `lte_table` for every model; for the models without grains it changes the results ([physics §6.1.7](physics/06_cooling_heating.md)), and `lte_table` gives the earlier ones bit for bit. `abundances_tau` on a grain model selects the [gas and grey-dust mixture](physics/06_cooling_heating.md#627-gas-continuum-with-grey-dust), with the supplied `cnt_column` for both cooling and photo reverses. It requires the default grain balance and photo-reverse field. `abundances` on a grain model and unknown values throw `std::invalid_argument`. `int` at offset 232 of `ArcheChemParams`. |
+| `cont_escape` | — | continuum escape fraction `ContEscape`: `model_default` (`smooth` for the grain-free models and the abundance-based grain mixture, `step` for the grain models with `lte_table`), `smooth` (1/[(1 + τ)(1 + τ/10)], Hirano & Yoshida 2013 eq. 6) or `step` (1 for τ ≤ 1, τ⁻² above). **Default change**: earlier versions used `step` for every model; for the models without grains the default now changes the results where τ_cont passes through 1 (docs/physics chapter 6, §6.1.2), and `step` gives the earlier ones. `smooth` with the grain LTE table, or another value: `std::invalid_argument`. `int` at offset 236 of `ArcheChemParams`. The metal collapse app reads `METAL_CONT_ESCAPE`. |
+| `lw_cross_shield` | — | Lyman-Werner cross-shielding `LwCrossShield`: `wg11` (default; k_H₂ × f_HI(N_H), k_HD × f_HI(N_H) f_H₂(N_H₂), the factors of Wolcott-Green & Haiman 2011 eq. 12, Table 1, applied as in their eqs. 11 and 13 on ARCHE's self-shielding (WG19 for H₂), with `ChemShielding::Nc_H` the H I column) or `none` (self-shielding only, the rates before the field). No effect for J_LW21 = 0. Another value: `std::invalid_argument`. In the C ABI as `int` at offset 240, after `cont_escape`; with `cont_emission`, `cont_escape`, `photo_reverse_levels` and `hd_cooling` it grows the struct from 232 to 256 bytes on 64-bit ABIs, and every host built against an earlier header must be rebuilt (with the shorter struct `arche_chem_params_init` writes past it, and a step reads these fields from the bytes after it). **Default change:** a host with J_LW21 > 0 and non-zero `Nc_H` or `Nc_H2` gets lower H₂ and HD photodissociation rates than before; `none` restores them. |
+| `photo_reverse_levels` | — | entrance levels of the photon reverse of case-B recombination `PhotoReverseLevels`: `populations` (default; the reverse of H⁺ + e → H + γ × W = b₂[4s f₂ₛ + (4/3)(1 − s) f₂ₚ] + f₃ b₃ + f₄ b₄ + (f₅ + f₍>5₎) b₅ with bₙ the H(n) departures of the local excitation solve and fₙ = αₙ/α_B; with `PhotoReverseField::Mix` the grain term with bₙ against LTE at T_gr; [physics §3.1.2](physics/03_primordial_network.md)) or `lte` (the coefficients before the field, bit for bit). Every model. Another value: `std::invalid_argument`. In the C ABI as `int` at offset 244, after `lw_cross_shield` (the struct is 256 bytes on 64-bit ABIs); a host that fills the struct without `arche_chem_params_init` and leaves it 0 gets `lte`. **Default change:** the photoionization reverse of H⁺ + e is lower than before when the excited levels are below LTE (W < 1); `lte` restores it. |
+| `hd_cooling` | — | HD line cooling coefficient `HdCooling`: `ncr` (default; L_HD = L_LTE [1 + (n_cr/n_H)^0.55]^(−1/0.55), n_cr = L_LTE/L_low, L_LTE of Coppola, Lodi & Tennyson 2011 eq. 7, L_low of Lipovka et al. 2005 eq. 5 above 181.87 K and of Galli & Palla 1998 eq. A.8 below; at most L_LTE) or `lipovka2005` (Lipovka et al. 2005 eq. 4 at every T, the coefficient before the field). Read by every model. Another value: `std::invalid_argument`. In the C ABI as `int` at offset 248, followed by `dplus_h2_rate` (the struct is 256 bytes on 64-bit ABIs); a host that fills the struct without `arche_chem_params_init` and leaves it 0 gets `lipovka2005`. **Default change:** earlier versions used `lipovka2005`, which exceeds the LTE value below 100 K. With `ncr` HD cools less there; the two are close at 100–10³ K, where the exponent is fitted (docs/physics chapter 6, §6.1.4). |
+| `dplus_h2_rate` | cm³ s⁻¹ | Rate coefficient of D⁺ + H₂ → H⁺ + HD, network row 57 `DplusH2Rate`: `ga08` (default; Glover & Abel 2008 No. 39, (0.417 + 0.846 log₁₀T − 0.137 log₁₀²T) × 10⁻⁹ cm³ s⁻¹), `constant` (1.6e-9 at every T), `langevin` (2.1e-9) or `faure2024` (1.5e-9). The default fit extrapolates beyond the 30–600 K source range from above 600 K through 10,000 K. Above 10,000 K it is held at 1.609 × 10⁻⁹ cm³ s⁻¹, 0.77 times the Langevin rate of `langevin` (2.1 × 10⁻⁹ cm³ s⁻¹). The value is continuous at the hold and the slope jumps to zero. The rate is floored at zero. Read by every network that has the row (primordial full and Minimal, metal_grain full and Minimal). The reverse HD + H⁺ → D⁺ + H₂ follows from detailed balance with the chosen forward rate in every network. Another value: `std::invalid_argument`. In the C ABI as `int` at offset 252, in the 4 bytes of tail padding after `hd_cooling` (the struct stays 256 bytes and no offset moves); a host that fills the struct without `arche_chem_params_init` gets 0 (`ga08`, the default) only if its memory was zeroed; uninitialised padding is undefined (any value, and an invalid one gives `ARCHE_ERR_INVALID_ARGUMENT`); rebuild hosts against this header and set the field explicitly. **Default change:** above 10⁴ K, where earlier versions evaluated the polynomial, which falls and turns negative above 4.31 × 10⁶ K, `ga08` is now held. At and below 10⁴ K, and for the other choices, the expression is unchanged. Sources: [physics §3.2.9](physics/03_primordial_network.md). |
 
 The C mirror `ArcheChemParams` carries the same fields (`use_saha` as `int`,
-1 = true); `arche_chem_params_init()` sets the defaults above.
+1 = true; `mass_per_h` as `int`, `ARCHE_MASS_PER_H_CONSTANT` = 0 or
+`ARCHE_MASS_PER_H_COMPOSITION` = 1, another value gives
+`ARCHE_ERR_INVALID_ARGUMENT`; `integrator` as `int`,
+`ARCHE_INTEGRATOR_BACKWARD_EULER` = 0 or `ARCHE_INTEGRATOR_BE_BDF2` = 1, likewise;
+`grain_balance` as `int`, `ARCHE_GRAIN_BALANCE_TGAS_FIELD` = 0 or
+`ARCHE_GRAIN_BALANCE_EMITTER_FIELD` = 2;
+`photo_reverse_field` as `int`, `ARCHE_PHOTO_REVERSE_FIELD_TGAS` = 0 or
+`ARCHE_PHOTO_REVERSE_FIELD_MIX` = 1; `h2heat_ncr` as `int`,
+`ARCHE_H2HEAT_NCR_OMUKAI2000` = 0, `ARCHE_H2HEAT_NCR_LIQUE2015` = 1,
+`ARCHE_H2HEAT_NCR_LIQUE2015_EXTRAP` = 2, `ARCHE_H2HEAT_NCR_LIQUE2015_L20` = 3 or
+`ARCHE_H2HEAT_NCR_CASCADE` = 4; for these three another value gives
+`ARCHE_ERR_INVALID_ARGUMENT` for every model, the primordial ones included;
+`solver` as `int`, `ARCHE_SOLVER_BACKWARD_EULER_ADAPTIVE` = 0,
+`ARCHE_SOLVER_PER_SPECIES_SUBSTEP` = 2, `ARCHE_SOLVER_ROSENBROCK_RODAS3` = 3,
+`ARCHE_SOLVER_BACKWARD_EULER_ONE_STEP_CHECKED` = 4; `substep_eps`, `substep_max_n_nuclei`,
+`check_dlog_y`, `check_dlog_T` (`double`, dex), `check_T_min` (`double`, K),
+`check_dlog_T_cold`, `check_dlog_y_HD` (`double`, dex); `cont_emission` (`int`,
+`ARCHE_CONT_EMISSION_LTE_TABLE` = 0, `ARCHE_CONT_EMISSION_ABUNDANCES` = 1,
+`ARCHE_CONT_EMISSION_MODEL_DEFAULT` = 2, the value `arche_chem_params_init` writes,
+`ARCHE_CONT_EMISSION_ABUNDANCES_TAU` = 3; a host that fills the struct itself and leaves 0
+gets `LTE_TABLE`, the earlier default; a host that stores the integer and may be read by
+a library from before the change has to store `LTE_TABLE` or `ABUNDANCES`, since 2 and 3
+are invalid there) and
+`cont_escape` (`int`, `ARCHE_CONT_ESCAPE_STEP` = 0, `ARCHE_CONT_ESCAPE_SMOOTH` = 1,
+`ARCHE_CONT_ESCAPE_MODEL_DEFAULT` = 2, the value `arche_chem_params_init` writes; a host
+that fills the struct itself and leaves 0 gets `STEP`, the earlier default; a host that
+checks `cont_escape <= 1` itself has to accept 2; a host that stores the integer, e.g.
+in a restart or parameter file, and may be read by a library from before the change
+has to store `STEP` or `SMOOTH`, since 2 is invalid there) `lw_cross_shield` (`int`, `ARCHE_LW_CROSS_SHIELD_NONE` = 0, `ARCHE_LW_CROSS_SHIELD_WG11` = 1, default WG11), `photo_reverse_levels` (`int`, `ARCHE_PHOTO_REVERSE_LEVELS_LTE` = 0, `ARCHE_PHOTO_REVERSE_LEVELS_POPULATIONS` = 1, default POPULATIONS),
+`hd_cooling` (`int`, `ARCHE_HD_COOLING_LIPOVKA2005` = 0, `ARCHE_HD_COOLING_NCR` = 1, the value
+`arche_chem_params_init` writes; a host that fills the struct itself and leaves 0 gets
+`LIPOVKA2005`, the earlier coefficient) and `dplus_h2_rate` (`int`,
+`ARCHE_DPLUS_H2_RATE_GA08` = 0, `_CONSTANT` = 1, `_LANGEVIN` = 2, `_FAURE2024` = 3, the
+value `arche_chem_params_init` writes is `GA08`, and a zeroed struct gives it too; from
+uninitialised padding the value is undefined);
+for these another value gives `ARCHE_ERR_INVALID_ARGUMENT`; no
+`mass_factor_per_h_nucleus`, `h2heat_cascade`, `water_chain_rate22` or `fs_coef`:
+the C facade passes their defaults);
+`arche_chem_params_init()` sets the defaults above.  A step through the C ABI
+is bit-identical to the C++ step with the same `ChemParams` values
+(`tests/api/api_capi_model_choices.cc` checks the defaults, `EmitterField`,
+`Mix`, `Cascade`, and the defaults before, `TgasField`, `Tgas`, `Omukai2000`).  The fields after `saha_nonthermal_tol` were added in 2.1.0 (the struct of 2.0.1 has 152 bytes on the
+64-bit ABIs): `mass_per_h` (offset 152), `integrator` (156, in what was the tail
+padding of `mass_per_h`), `grain_balance`, `photo_reverse_field` and
+`h2heat_ncr` (160, 164, 168), `solver` (172), `substep_eps` and
+`substep_max_n_nuclei` (176, 184), `check_dlog_y`, `check_dlog_T`, `check_T_min`,
+`check_dlog_T_cold`, `check_dlog_y_HD` (192–224), `cont_emission` and
+`cont_escape` (232, 236), `lw_cross_shield` (240), `photo_reverse_levels` (244), `hd_cooling` (248) and `dplus_h2_rate` (252, in what was the tail padding).  The struct is 256 bytes; no 2.0.1 offset moves.  A host compiled against the 2.0.1
+header must be rebuilt; it does not fail visibly otherwise:
+`arche_chem_params_init()` writes 104 bytes past the host's struct, and a step
+reads `mass_per_h`, `integrator` and the later fields from the bytes past it, so
+the step fails with `ARCHE_ERR_INVALID_ARGUMENT` or silently takes another
+choice.  The CMake package version file (`SameMajorVersion`) still reports such a
+library as compatible with a 2.0.1 request.
+`tests/api/api_capi.c` checks the struct size and the offsets of
+`saha_nonthermal_tol`, `mass_per_h`, `integrator`, the three choices, `solver`,
+`substep_eps`, the five check bounds, `cont_emission`, `cont_escape`, `lw_cross_shield`, `photo_reverse_levels`, `hd_cooling` and `dplus_h2_rate`.
 
 ### `ChemShielding` — pre-computed shielding / radiation environment
 
@@ -412,12 +544,14 @@ You fill this every call; it carries no state.
 
 | field | unit | meaning |
 |---|---|---|
-| `zeta` | s⁻¹ | effective CR ionization rate, **already attenuated** by your shielding. `chem_full_step` uses it directly. |
-| `Nc_H`, `Nc_H2`, `Nc_HD` | cm⁻² | column densities for line self-shielding (optically-thin limit: 0). |
-| `cnt_column` | g cm⁻² | column mass `ρ·L_shield` of the continuum shielding length; `0` = optically thin (see below). |
-| `J_LW21` | 10⁻²¹ erg s⁻¹ cm⁻² Hz⁻¹ sr⁻¹ | Lyman–Werner intensity; drives H₂/HD photodissociation + H⁻ photodetachment. `0` = off (default). |
+| `zeta` | s⁻¹ | Effective ionization rate, including already attenuated CR and any radionuclide contributions. `chem_full_step` uses this sum directly. |
+| `Nc_H`, `Nc_H2`, `Nc_HD` | cm⁻² | one-sided column densities, from the cell to the edge of the region the radiation crosses, for line self-shielding and the H₂ / HD line escape fractions, taken as given (optically-thin limit: 0; the collapse applications pass y n_H min(λ_J/2, 3 v_D t_eff), [physics, Chapter 6 §6.1.2](physics/06_cooling_heating.md#612-column-densities-and-continuum-depth)). `Nc_H` is the H I (atomic H) column; with `ChemParams::lw_cross_shield = wg11` (default) `Nc_H` and `Nc_H2` also shield the LW photodissociation of H₂ and HD. |
+| `cnt_column` | g cm⁻² | one-sided column mass `ρ·L_shield` of the continuum (the collapse applications: L_shield = λ_J/2); `0` = optically thin (see below). |
+| `J_LW21` | 10⁻²¹ erg s⁻¹ cm⁻² Hz⁻¹ sr⁻¹ | Lyman–Werner intensity at 12.4 eV; drives H₂/HD photodissociation + H⁻ photodetachment. `0` = off (default). |
+| `lw_spectrum`, `lw_Tbb_K` | —, K | Spectrum at the atomic H bound-bound transitions. The C++ API accepts Flat (default), PowerLaw and Blackbody. For Blackbody, supply the same temperature (1000–10⁷ K) used for the H⁻ factor. The C API uses Flat. |
+| `Hm_photodetach` | — | H⁻ photodetachment rate relative to a spectrum flat in J_ν from 0.74 to 13.6 eV at the same `J_LW21` (`k_H⁻ = 1.1e-10 J_LW21 Hm_photodetach` s⁻¹). `1` = flat (default). `arche::hminus_photodetach_factor` (`kinetics/lw_spectrum.h`) gives it for J_ν ∝ ν⁻¹ and a black body ([physics, Chapter 7 §7.1.1](physics/07_external_irradiation.md#711-lymanwerner-photodissociation-and-photodetachment)). C ABI: `ArcheChemShielding::Hm_photodetach` (`double`, last field; `arche_chem_shielding_init()` sets 1). |
 | `zeta_X`, `E_X_eV` | s⁻¹, eV | X-ray HI ionization rate (pre-attenuated) and representative photon energy (`ARCHE_XRAY` builds only; `0` = off). |
-| `Nc_CO`, `Nc_OH`, `Nc_H2O`, `Nc_CII`, `Nc_CI`, `Nc_OI` | cm⁻² | metal-line column densities (metal only; 0 otherwise). |
+| `Nc_CO`, `Nc_OH`, `Nc_H2O`, `Nc_CII`, `Nc_CI`, `Nc_OI` | cm⁻² | one-sided metal-line column densities (metal only; 0 otherwise), taken as given by the line optical depths ([physics, Chapter 6 §6.1.2](physics/06_cooling_heating.md#612-column-densities-and-continuum-depth)). Earlier versions halved them in the line optical depths (release notes, 2.1.0). |
 
 The continuum optical depth is not an input. `chem_full_step` derives it at every
 state it evaluates from the opacity of that state and the column you pass, over a local
@@ -427,6 +561,9 @@ shielding length `L_shield` (Jeans length, Sobolev length, …):
 shield.cnt_column = rho * L_shield;
 // inside chem_full_step, at each evaluated state (T, and T_gr for the grain models):
 //   tau_cnt = (k_gas(T) + k_gr(T_gr)) * cnt_column,  esc_cnt = tau_cnt > 1 ? 1/tau_cnt^2 : 1
+//   (models without grains under abundances_tau: tau_cnt = w * k_gas * cnt_column, w the
+//    thin-band weight of the bound tau_A = sqrt(kappa_P kappa_A) * cnt_column: 0 for
+//    tau_A <= 1e-5, 1 for tau_A >= 1e-4; esc_cnt from cont_escape)
 ```
 
 For the grain models the grain temperature and `tau_cnt` are solved together. A depth
@@ -465,11 +602,11 @@ struct ChemFullRates {
     // per-line (metal only)
     double Lambda_CO, Lambda_OH, Lambda_H2O, Lambda_CII, Lambda_CI, Lambda_OI;
     double Lambda_gr;    // grain continuum cooling
-    double Lambda_gas;   // gas (H ff + H2 CIA) continuum cooling
+    double Lambda_gas;   // gas continuum cooling (opacity table; docs/physics/06_cooling_heating.md §6.2.5)
     // end state of the interval
-    double k_gas;        // gas Planck-mean opacity [cm^2/g]
-    double k_gr;         // grain opacity × Z_metal [cm^2/g]  (metal only)
-    double tau_cnt;      // continuum optical depth (from shield.cnt_column)
+    double k_gas;        // gas mean opacity [cm^2/g]: Planck mean ≤ 7000 K, OPAL Rosseland mean ≥ 8000 K (§6.2.5); abundances_tau: (kappa_P kappa_R)^1/2 at the end state
+    double k_gr;         // grain opacity per gram of gas [cm^2/g]  (metal only)
+    double tau_cnt;      // continuum optical depth used (from shield.cnt_column); abundances_tau: 0 where its bound is below 1e-5
     double esc_cnt;      // continuum escape fraction
     double T_gr_K;       // solved grain temperature [K]  (metal only)
     SolveStatus status;  // internal steps, Newton iterations, failure reason
@@ -497,9 +634,8 @@ is the energy of its end state, so your EOS inversion recovers that temperature.
 internal steps under its own error control before giving up (`status.reason` says
 why). The outcome can still depend on `dt`: `no_progress` stops once refused
 attempts shorten the step below `8ε·dt`, a floor that grows with `dt`, so a call that
-fails can succeed over a shorter `dt` (e.g. `nH` = 1e22 cm⁻³ with `cnt_column` = 0
-fails at `dt` = 1e9 s and succeeds at `dt` ≤ 1e8 s; the free-fall time there is
-1.4e4 s). Retrying the interval in shorter calls is therefore a valid recovery.
+fails can succeed over a shorter `dt`. Retrying the interval in shorter calls is
+therefore a valid recovery.
 
 `status.reason` (C: `failure_reason`) is the outcome of the call and
 `status.last_failure` (C: `last_failure`) the cause of the last rejected internal
@@ -533,7 +669,11 @@ shortenings, and `last_failure` is the cause of the narrowest refused attempt.
 `status.last_failure_run` counts the attempts rejected for it in a row since the
 last accepted step, and `status.last_failure_run_h` [s] is the width of the first
 of them; `status.rejections_by_reason[k]` counts the rejected attempts of the
-call by code `k`. A run that starts at a width independent of `dt` and reaches
+call by code `k`. With `Integrator::BackwardEulerBDF2`, `status.bdf_handovers` (0 or 1)
+says whether the call was handed over to BDF, `status.bdf_steps` counts its accepted
+BDF steps (`status.bdf_order1_steps` of them first order), and `status.bdf_returns`
+(0 or 1) whether its rest went back to backward Euler; these four are not in the C
+`ArcheSolveStatus`. A run that starts at a width independent of `dt` and reaches
 `8ε·dt` points at the input state. Example (a charged input with the entry
 neutralisation of §4 switched off): every model rejects every width from about
 2.9e-3 s down for `dt` = 10, 1e3 and 1e5 s, in 24–30 attempts, with
@@ -627,9 +767,14 @@ The name-registry layer additionally exposes these C++ functions:
 
 ```cpp
 void model_cell_reset(ModelCell& c) noexcept;
-double model_mu_from_y(const ModelCell& c) noexcept;
-double model_gamma_from_y(const ModelCell& c, double T_K) noexcept;
-double model_T_from_e(const ModelCell& c, double e_cgs) noexcept;
+double model_mass_per_h(const ModelCell& c, MassPerH m = MassPerH::Constant) noexcept;
+double model_mu_from_y(const ModelCell& c, MassPerH m = MassPerH::Constant) noexcept;
+double model_gamma_from_y(const ModelCell& c, double T_K,
+                          MassPerH m = MassPerH::Constant) noexcept;
+double model_T_from_e(const ModelCell& c, double e_cgs,
+                      MassPerH m = MassPerH::Constant) noexcept;
+double model_e_from_T(const ModelCell& c, double T_K,
+                      MassPerH m = MassPerH::Constant) noexcept;
 ```
 
 The C ABI mirrors them:
@@ -639,7 +784,30 @@ void arche_model_cell_reset(ArcheModelCell* cell);
 double arche_model_mu_from_y(const ArcheModelCell* cell);
 double arche_model_gamma_from_y(const ArcheModelCell* cell, double T_K);
 double arche_model_T_from_e(const ArcheModelCell* cell, double e_cgs);
+double arche_model_e_from_T(const ArcheModelCell* cell, double T_K);
+/* with a choice of the mass per H nucleus (ARCHE_MASS_PER_H_*) */
+double arche_model_mass_per_h(const ArcheModelCell* cell, int mass_per_h);
+double arche_model_mu_from_y_mass_per_h(const ArcheModelCell* cell, int mass_per_h);
+double arche_model_gamma_from_y_mass_per_h(const ArcheModelCell* cell, double T_K,
+                                           int mass_per_h);
+double arche_model_T_from_e_mass_per_h(const ArcheModelCell* cell, double e_cgs,
+                                       int mass_per_h);
+double arche_model_e_from_T_mass_per_h(const ArcheModelCell* cell, double T_K,
+                                       int mass_per_h);
 ```
+
+`m` (`mass_per_h`) is the mass per H nucleus of `ChemParams::mass_per_h`; pass
+the value your steps use, so that `e`, `mu` and `rho = n_H m_H` are those of the
+kernel.  Without it (or with `Constant`) the maps are those of earlier versions.
+`model_mass_per_h()` returns m_H / m_p: `1 + 4·8.33e-2` for `Constant`, and
+`Σ_i A_i y_i` of the cell's `y` for `Composition`, so a host converts
+`n_H = rho / (m_p · model_mass_per_h(c, m))`, from the `y` it passes to the
+step, before the step.  `y` is per H nucleus: a `y` whose H nuclei sum to
+1 + ε gives an m_H high by about ε.  With `Composition`, a cell whose
+`Σ_i A_i y_i` is not finite and positive (every `y` zero, a NaN or a negative
+`y`; the step rejects it) gives quiet NaN from all five maps.  The C functions
+also return quiet NaN when `cell` is NULL or `mass_per_h` is not an
+`ARCHE_MASS_PER_H_*` value (the message is then in `arche_last_error()`).
 
 `model_cell_reset()` clears only hidden integration history: the reaction-rate
 cache `var`, the conservation-projection remainder `cons_carry`, the step-size
@@ -658,70 +826,93 @@ Reset a thread-local scratch cell when assigning it to a different physical
 cell. Do not reset between consecutive steps of the same physical cell: that
 would discard the intended conservation remainder and solver warm starts.
 
-The three thermo functions are read-only and do not write their results back to
+`model_cell_matches(m, c)` (C: `arche_model_cell_matches`, 1 or 0) tells
+whether `c` was created from a runtime of the same model as `m`. `model_step`
+throws for a cell of another model; a host loop over `model_n_species(m)`
+values of `model_cell_y(c)` is valid only for a matching cell, and the calls of
+§7.6 check it before they read or write `y`.
+
+The four thermo functions are read-only and do not write their results back to
 the cell. `mu` is dimensionless in proton-mass units, `gamma` is dimensionless,
 `T_K` is in K, and `e_cgs` is in erg g⁻¹. They evaluate the same
 internal `thermo` EOS implementation that the kernel uses for the same `y` and
-`T`, including its species-summation order and `c_H2()` evaluation. The
+`T`, including its species-summation order and its `c_H2()` and `e_H2()`
+evaluations. The
 `thermo` headers and implementation are private library details: external code
 uses only this facade (or the C ABI below) and must not include them. This
 guarantee concerns identical inputs; a completed step may subsequently alter
 `y[]` through the conservation projection or the operator-split photo channels.
 
-`model_gamma_from_y()` requires a positive, finite `T_K`. It returns quiet NaN
-for `T_K <= 0`, NaN, and either infinity. Positive finite inputs retain the
-kernel EOS summation order and bit identity described above.
+`model_gamma_from_y()` and `model_e_from_T()` require a positive, finite
+`T_K`. They return quiet NaN for `T_K <= 0`, NaN, and either infinity. Positive
+finite inputs retain the kernel EOS summation order and bit identity described
+above.
 
-`model_T_from_e()` inverts
+`model_e_from_T()` returns the specific internal energy of the kernel's energy
+equation,
 
 ```text
-e(T) = k_B T [1.5 S_atoms(y) + c_H2(T) y_H2]
-       / [(1 + 4 yHe) m_p]
+e(T) = k_B [1.5 S_atoms(y) T + e_H2(T) y_H2]
+       / m_H,   m_H = (1 + 4 yHe) m_p (Constant) or m_p Σ_i A_i y_i (Composition)
 ```
 
-by secant iteration in `log(T)` inside `[1, 10¹²] K`, stopping when a step
+with `e_H2(T)` [K] the internal energy of one H₂ molecule divided by k_B:
+`1.5 T`, plus the rotational energy of the para/ortho (1:3) mixture with each
+spin species measured from its lowest level (para K = 0, ortho K = 1), plus
+the vibrational energy `6100 K / (exp(6100 K / T) − 1)` ([physics, Chapter 2
+§2.1.3](physics/02_thermodynamics.md)). `e(T)` is the integral from `T = 0` of
+the heat capacity at constant volume `k_B [1.5 S_atoms + c_H2(T) y_H2] / m_H`,
+whose `c_P / c_V` is `model_gamma_from_y()`, so `de/dT` at fixed `y` is that
+heat capacity.  It is not `k_B T / ((gamma − 1) mu m_p)`: the two agree only
+where `c_H2` does not depend on `T` (atomic gas, and molecular gas below about
+50 K); for fully molecular gas at 200 K `e` is 0.81 times that expression.  A
+host that keeps a specific internal energy for ARCHE converts with
+`model_e_from_T()` and `model_T_from_e()`.  **Change:** earlier versions used
+`e(T) = k_B T [1.5 S_atoms(y) + c_H2(T) y_H2] / m_H`, which is
+`k_B T / ((gamma − 1) mu m_p)`; `model_T_from_e()` of the same energy now
+returns a higher temperature where H₂ is excited.
+
+`model_T_from_e()` inverts `e(T)` by secant iteration in `log(T)` inside
+`[1, 10¹²] K`, stopping when a step
 changes `log(T)` by at most `1e-14`; where the iteration leaves the bracket or
 does not converge, bracket-preserving bisection in `log(T)` over the bracket
 decides, stopping when the bracket endpoints are adjacent at double precision.
 A finite energy below or above the bracket maps to `1 K` or `10¹² K`,
 respectively. An `e_cgs = NaN` input produces a NaN result.
 
-`c_H2()` evaluates the para/ortho (1:3) rotational partition functions
-continuously across `1000 K`; it does not switch to the classical rotational
-limit at that temperature.  Through `10^6 K`, the rotational sum retains
-enough states that the last included level has a Boltzmann exponent of at
-least 60; above that temperature it uses the continuous rigid-rotor
-high-temperature expansion.  Thus the EOS does not have a branch-induced
-multivalued energy interval near `1000 K`, and `model_T_from_e()` returns the
-unique root, to the rounding level of `e(T)`.  The residual
-step in `c_H2()` at `1000 K`, left by the change in the number of summed
-rotational states, is `2.2e-14` relative.  Measured `T -> e -> T` round trips on
-H₂-dominated compositions (`y_H2` = 0.5 and 0.1, which maximise the `c_H2`
-contribution) stay within `1.3e-11` relative over the whole `[1, 10¹²] K`
-bracket — the worst case sits at the cold end, near `1.3 K` — tightening to
-`1.6e-12` for `T ≥ 10 K` and `1.5e-12` for `T ≥ 100 K`.
+`c_H2()` and `e_H2()` evaluate the para/ortho (1:3) rotational partition
+functions continuously across `1000 K`; they do not switch to the classical
+rotational limit at that temperature.  Through `10^6 K`, the rotational sum
+retains enough states that the last included level has a Boltzmann exponent of
+at least 60; above that temperature they use the continuous rigid-rotor
+high-temperature expansions.  Thus `e(T)` increases strictly over the bracket,
+and `model_T_from_e()` returns the unique root, to the rounding level of
+`e(T)`.  The residual steps at `1000 K` (the number of summed rotational states)
+and at `10^6 K` (the expansion) are at the rounding level.  `T -> e -> T` round
+trips over `[1, 10¹²] K` stay within `2e-14` relative (`tests/api/api_facade.cc`).
 
 For C, reset is a no-op when `cell == NULL`; each NULL thermo query returns a
 quiet NaN.
 
-### 7.5 Ohmic and ambipolar magnetic diffusivities
+### 7.5 Ohmic, ambipolar and Hall magnetic diffusivities
 
 ```cpp
 struct MagneticDiffusivities {
   double eta_O;  // Ohmic      [cm^2 s^-1]
   double eta_A;  // ambipolar  [cm^2 s^-1]
+  double eta_H;  // Hall, signed  [cm^2 s^-1]
 };
 MagneticDiffusivities model_resistivity(const ModelCell& c, double T_K,
                                         double B_G) noexcept;
 ```
 
 ```c
-typedef struct { double eta_O; double eta_A; } ArcheMagneticDiffusivities;
+typedef struct { double eta_O; double eta_A; double eta_H; } ArcheMagneticDiffusivities;
 ArcheMagneticDiffusivities arche_model_resistivity(const ArcheModelCell* cell,
                                                    double T_K, double B_G);
 ```
 
-`model_resistivity()` evaluates η_O and η_A for the cell's `y[]` and `nH` at
+`model_resistivity()` evaluates η_O, η_A and η_H for the cell's `y[]` and `nH` at
 the gas temperature `T_K` [K] and field strength `B_G` [G]. It reads the cell
 and changes nothing.
 
@@ -729,65 +920,288 @@ and changes nothing.
   states are spread over the MRN size distribution.
 - **Collision partners:** H, H₂ and He.
 
-Both values are quiet NaN unless `nH` and `T_K` are positive and finite and
-`B_G` is non-negative and finite. Without charged particles both are `+inf`;
-`eta_A` is `0` for `B_G = 0`. The C function returns NaN for a NULL cell.
+All three values are quiet NaN unless `nH` and `T_K` are positive and finite and
+`B_G` is non-negative and finite. Without charged particles `eta_O` and `eta_A`
+are `+inf` and `eta_H` is `0`; `eta_A` and `eta_H` are `0` for `B_G = 0`.
+`eta_H` is signed (the sign of σ_H). The C function returns NaN in all three
+fields for a NULL cell. `eta_H` is the last member, so `ArcheMagneticDiffusivities`
+grew from 16 to 24 bytes: rebuild the host against the new header.
 
 The formulas, the momentum-transfer rate coefficients and their sources, the
 grain size bins, and the differences from Nakauchi, Omukai & Susa (2021) are in
-[`magnetic_resistivity.md`](magnetic_resistivity.md).
+[`physics/09_magnetic_diffusivity.md`](physics/09_magnetic_diffusivity.md).
+
+### 7.6 Abundances stored in single precision
+
+For a host that keeps `y[]` in `float` between steps (to halve the memory of the
+abundances, or because its fields are single precision). The kernel computes in
+`double` either way; these calls convert at the boundary and keep the element
+totals. A host that keeps `y[]` in `double` reads and writes `model_cell_y()`
+(§7.3) as before: these calls are not on its path, and its results do not
+change.
+
+```cpp
+inline constexpr int kNumElementTotals = 10;
+void model_cell_element_totals(const ModelRuntime& m, const ModelCell& c,
+                               double* totals);
+void model_cell_set_y_float(const ModelRuntime& m, ModelCell& c, const float* y,
+                            const float* totals);
+void model_cell_get_y_float(const ModelRuntime& m, const ModelCell& c, float* y,
+                            float* totals);
+```
+
+```c
+#define ARCHE_N_ELEMENT_TOTALS 10
+int arche_model_cell_element_totals(const ArcheModelRuntime* model,
+                                    const ArcheModelCell* cell, double* totals);
+int arche_model_cell_set_y_float(const ArcheModelRuntime* model,
+                                 ArcheModelCell* cell, const float* y,
+                                 const float* totals);
+int arche_model_cell_get_y_float(const ArcheModelRuntime* model,
+                                 const ArcheModelCell* cell, float* y,
+                                 float* totals);
+```
+
+**Why the totals.** Storing `y[]` in `float` rounds every abundance to a 24-bit
+significand at every step. A change smaller than half the float spacing of an
+abundance is lost at the store; the change of a smaller abundance of the same
+element is kept. The element totals then drift from step to step, in one
+direction where the lost changes have one sign (H₂ forming from H that stays at
+the same float value). `model_cell_set_y_float` moves the float `y` back onto
+element totals that the host keeps next to it, also in `float`, and onto zero
+net charge, with the weighted least-squares shift of the conservation projection
+(§4: each species moves in proportion to itself). The totals of the stored state
+are then off by the rounding of one store, however many steps the host takes.
+
+**The totals.** `kNumElementTotals` values per H nucleus, in the order H, He, D,
+Li, C, O, K, Na, Mg, number of grains (Gr, Gr⁺, Gr²⁺, Gr⁻, Gr²⁻). The H total is
+1 by the definition of `y[]`; an element the model does not carry has the total
+0. The host stores them per cell, in `float`, next to the float `y[]`:
+`model_cell_get_y_float` gives them for the initial `double` state, and returns
+them with `y` after every step, rounded from the `double` state the step ended
+with. The step conserves the elements, and `model_cell_set_y_float` puts them on
+the stored floats to far below half a float spacing (10⁻¹⁴ against 6e-8), so the
+same floats come back every step: an element total is rounded once, when the
+host first stores it, and does not drift. The number of grains falls where the
+grains evaporate, and is rounded at the steps where it changes.
+`model_cell_element_totals` returns the totals of the cell's `double` `y` (a
+query; the host does not store them). The totals belong to the cell, so the
+cells may differ in composition; a host that mixes gas of different composition
+carries the totals with the gas.
+
+**The grains.** The evaporation scales the grains by the ratio of the grain
+volume V at the step's grain temperature to the smallest volume reached so far,
+`Gr_v` (`solve/grain_evaporation.h`), and lowers `Gr_v` to V. Rounding `Gr_v` to
+`float` alone would change that ratio, and where V stays the same a `Gr_v`
+rounded up would evaporate grains at every step. `model_cell_get_y_float`
+therefore scales the grain species by the factor that rounds `Gr_v`,
+`float(Gr_v) / Gr_v`, before it rounds them, and returns the number of grains of
+the scaled state: the next step divides by the same rounded `Gr_v` and gives the
+grains of the `double` state.
+
+**Per step** (registry cells, §7.3):
+
+```cpp
+model_cell_reset(*c);                               // pooled scratch cell, §7.4
+model_cell_set_y_float(*m, *c, g.y_float, g.totals);
+model_cell_nH(*c) = g.nH; /* T_K, mu, gamma */
+ChemFullRates r = model_step(*m, *c, g.dt, params, shield);
+model_cell_get_y_float(*m, *c, g.y_float, g.totals);
+```
+
+`model_cell_get_y_float` rounds `y` to nearest; it throws `std::invalid_argument`
+if a pointer is null or the cell was not created from `m` (`model_cell_matches`,
+§7.4). `model_cell_set_y_float` throws `std::invalid_argument` and leaves the
+cell unchanged if a pointer is null, the cell was not created from `m`, a `y` or
+total is negative or not finite, a positive total is one of which `y` holds
+none, or a species would have to move by more than 1e-2 of itself to reach the
+totals and zero net charge, other than by a move of at most 1e-16 per H nucleus
+(`conservation::kMaxAbsShift`, as for charged inputs):
+y and totals that do not describe the same gas. A net charge of at most 1e-14 (the
+default `atol`) is accepted and removed as from a `double` input. The
+C functions return `ARCHE_OK`, `ARCHE_ERR_NULL` or `ARCHE_ERR_INVALID_ARGUMENT`
+for the same cases.
+
+**Host cells in the host's type.** A host whose fields are in its own type `Real`
+(`float` or `double`, chosen when it is built) passes one fluid cell's values in
+that type and receives `y`, `mu`, `gamma` and the rates in that type; the overload
+follows the type, so the same host code builds in `float` and in `double`.
+
+```cpp
+template <class Real>
+struct HostCell {
+  Real* y = nullptr;       // model_n_species abundances per H nucleus
+  Real* totals = nullptr;  // kNumElementTotals element totals (float)
+  Real nH = 0;             // [cm^-3]
+  Real T_K = 0;            // [K]
+  Real mu = 0;             // written by the step
+  Real gamma = 0;          // written by the step
+};
+struct ChemFullRatesF;  // ChemFullRates with float rates (rounded to nearest)
+template <class Real>   // ChemFullRatesF for float, ChemFullRates for double
+using ChemFullRatesOf = ...;
+void model_element_totals(const ModelRuntime& m, const float* y, float* totals);
+void model_element_totals(const ModelRuntime& m, const double* y, double* totals);
+ChemFullRatesF model_step(const ModelRuntime& m, ModelCell& c,
+                          HostCell<float>& cell, double dt,
+                          const ChemParams& params, const ChemShielding& shield);
+ChemFullRates model_step(const ModelRuntime& m, ModelCell& c,
+                         HostCell<double>& cell, double dt,
+                         const ChemParams& params, const ChemShielding& shield);
+```
+
+```c
+typedef struct ArcheHostCellF { float* y; float* totals; float nH, T_K, mu, gamma; } ArcheHostCellF;
+typedef struct ArcheHostCellD { double* y; double* totals; double nH, T_K, mu, gamma; } ArcheHostCellD;
+int arche_model_element_totals_f(const ArcheModelRuntime* model, const float* y, float* totals);
+int arche_model_element_totals_d(const ArcheModelRuntime* model, const double* y, double* totals);
+int arche_model_step_host_f(const ArcheModelRuntime* model, ArcheModelCell* cell,
+                            ArcheHostCellF* host, double dt,
+                            const ArcheChemParams* params,
+                            const ArcheChemShielding* shield,
+                            ArcheChemFullRatesF* out);  /* the rates in float */
+int arche_model_step_host_d(/* ArcheHostCellD, ..., ArcheChemFullRates* out */);
+```
+
+```cpp
+model_element_totals(*m, g.y, g.totals);   // once per fluid cell, from its initial y
+// every step, with the registry cell c of this fluid cell (or one cell per
+// thread, reset before it takes another fluid cell, §7.4):
+HostCell<Real> hc{g.y, g.totals, g.nH, g.T_K, g.mu, g.gamma};
+ChemFullRatesOf<Real> r = model_step(*m, *c, hc, dt, params, shield);
+if (!r.solver_failed) { g.mu = hc.mu; g.gamma = hc.gamma; }
+```
+
+- `double`: `y`, `nH`, `T_K`, `mu` and `gamma` are copied into `c`, `c` is stepped
+  by `model_step` (§7.3), and `y`, `mu`, `gamma` are copied back. The results are
+  those of the registry calls used the same way, bit for bit, whether `c` is kept
+  for the fluid cell or reset and reused. `totals` is not used.
+- `float`: `y` is set through `model_cell_set_y_float` onto `totals`, `c` is
+  stepped, and `y` and `totals` are read back through `model_cell_get_y_float`;
+  `mu`, `gamma` and the rates are those of the `double` state rounded to nearest.
+- The step does not reset `c`: the host resets a reused registry cell as with
+  the registry calls (§7.4).
+- `dt` stays `double`: a host whose time step is `float` (Athena++ and AthenaK
+  with single precision, where the time step is `Real`) passes it as it is; the
+  conversion is exact. `ChemParams` and `ChemShielding` stay `double` as well.
+- `y`, `totals`, `mu` and `gamma` are written only by a step that did not fail.
+  The step throws `std::invalid_argument`, leaving the host's values and `c`
+  unchanged, if `y` is null, `c` was not created from `m`, for `float` if
+  `totals` is null or `model_cell_set_y_float` rejects `y` and `totals`; its own
+  errors are those of `model_step`.
+  `model_element_totals` throws if a pointer is null or a value of `y` is
+  negative or not finite. The C functions return `ARCHE_ERR_NULL` for a NULL
+  pointer (`y`, and for `float` `totals`, included) and
+  `ARCHE_ERR_INVALID_ARGUMENT` for the other cases.
+
+**Abundances that change slowly.** The restoration keeps the totals and the
+charge, not each abundance. Storing `y` in `float` rounds the change of every
+abundance in a step to its float spacing (2⁻²⁴ to 2⁻²³ of itself): a change
+below half the spacing is lost, and one of a few spacings is rounded by up to
+half a spacing, in the same direction step after step while the abundance stays
+in the same range. The restoration adds to it: it spreads the rounding of the
+dominant carrier of an element (up to about 6e-8 of the total) over all the
+carriers in proportion to themselves. With r the relative change of an abundance
+in one step (about dt over the time in which it changes by e), the change kept
+over many steps is within 1 % of that of `double` where r ≳ 1e-6, off by up to
+some 10 % where r ≈ 1e-7, and lost (the abundance stays at its stored value)
+where r ≲ 3e-8. A host whose time step is much shorter than the chemical times
+(for example one global time step set by its finest cells) calls the chemistry
+of such cells less often, with the summed time step, or keeps `y` in `double`.
+
+The metals locked in the dust are
+not scaled with the grains: below 0.975 of the pyroxene evaporation temperature
+they do not follow `Gr_v`. Above it they are released by the same ratio, so
+where the grain volume stays the same there, a `Gr_v` rounded up moves up to
+2⁻²⁴ of them per step from the dust to the gas (the element totals stay as they
+are).
+
+**Checks** (`tests/api/api_float_io.cc`; `y[]` stored in `float` between the steps
+of one cell). Through these calls:
+
+- the H total stays within 1e-7 of 1 over 4000 steps of a primordial cell, and
+  the element totals returned by `model_cell_get_y_float` stay the same floats.
+  A float `y` copied into the cell without `model_cell_set_y_float` lets the
+  total drift with the number of steps, to about 1e-4 there;
+- at a constant grain volume the number of grains stays within 2⁻²³ of the start,
+  and while the ice evaporates it ends within 1e-8 per step of that of a `double`
+  cell.
 
 ---
 
 ## 8. What `chem_full_step_*` does internally
 
-It integrates the interval `dt` with the error-controlled backward Euler of
-`solve/integrator.h`:
+It integrates the interval `dt` with an error-controlled implicit method (backward
+Euler by default, `solve/integrator.h`). This section gives what a caller needs; the
+equations, the Newton iteration, the linear systems and their sources are in
+[`docs/numerics/`](numerics/README.md).
 
 1. Copies `shield.zeta` → `params.zeta` (the kernel uses the attenuated rate).
-2. Takes internal steps. The first spans the whole interval, or the cell's
-   `step_hint` (the step size the error control proposed at the end of the previous
-   call) where it is shorter and `nH`, `T_K`, `zeta`, `J_LW21` and `cnt_column` have
-   each changed by at most 10% since that call. Each attempt solves one step of width
-   `h` and two of `h/2` from the same start (step doubling); the difference, in the
-   weighted norm of `rtol`/`atol`/`rtol_T`, is the local error, and `h` is shortened
-   or grown from it. The tolerances bound this local error (an RMS over the species
-   and T, so one component may exceed its weight), not the accuracy of the call's
-   result: the steps are first order, so the error accumulated over a call falls
-   only as about `rtol`^½. Over one call of `dt` = 1e9 s at `nH` = 1e14 cm⁻³
-   (`Nakauchi2019`), `rtol` = `rtol_T` = 1e-4 leaves abundances off by up to 1.2e-2
-   of themselves against `rtol` = 1e-9. In the collapse applications the error from
-   the outer time step dominates instead: tightening `rtol` and `rtol_T` from 1e-4
-   to 1e-7 moves T by ≤ 8.4e-5 dex (`Nakauchi2019` and `Nakauchi2021_Minimal` at
-   Z = 1e-3, ζ = 1e-17 s⁻¹).
-3. Each step solves the abundances and the specific internal energy in **one** Newton
-   system: `y − y0 − h·r(y, T) = 0` and
-   `e(y, T) − e0 + h·(Lambda_chem + (Lambda_rad(start) + Lambda_rad(end))/2 − Gamma_CR) = 0`,
-   with the rate coefficients, line cooling (`line_cool`, `line_cool_metal`),
-   continuum cooling with its depth from `cnt_column` (`cnt_cool` /
-   `cnt_cool_metal_consistent`, which also solves `T_gr`) and CR heating all evaluated
-   at the iterate. Where that Newton fails, the step is solved with the species at a
-   fixed trial temperature and the energy equation as a bracketed root in `T`.
-   With `shield.J_LW21 > 0` the Lyman–Werner channels are first-order sinks in `r` and
-   its Jacobian, evaluated at the iterate:
-   H₂ + hν(LW) → 2H  (k = 1.38×10⁻¹² · J₂₁ · f_sh(H₂); Wolcott-Green & Haiman 2019
-   eqs. 7–8, the exponent α held at its 8000 K value above 8000 K),
-   HD + hν(LW) → H + D  (same prefactor, WG2011 self-shielding form),
-   H⁻ + hν → H + e⁻  (k = 1.10×10⁻¹⁰ · J₂₁; Tegmark et al. 1997; no shielding).
-   They act at fixed specific internal energy: their part of the composition change
-   does not enter `Lambda_chem`.
+2. Takes internal steps ([numerics, Chapter 3](numerics/03_step_control.md)). The first
+   spans the whole interval, or the cell's `step_hint` (the step size the error control
+   proposed at the end of the previous call) where it is shorter and `nH`, `T_K`,
+   `zeta`, `J_LW21` and `cnt_column` have each changed by at most 10% since that call.
+   Each attempt solves one step of width `h` and two of `h/2` from the same start; the
+   difference, in the weighted norm of `rtol`/`atol`/`rtol_T`, is the local error, and
+   `h` is shortened or grown from it.
+3. Each step solves the abundances and the specific internal energy in one Newton
+   system ([numerics, Chapters 1](numerics/01_implicit_step.md) and
+   [2](numerics/02_newton_and_linear.md)). The reaction rates, `Lambda_chem` and
+   `Gamma_CR` are those at the end of the step. The radiative cooling (`Lambda_line`,
+   `Lambda_cnt`) is the mean of its values at the start and the end, or the value at the
+   end where the mean would carry `T` across `params.T_rad`. Radiation alone therefore
+   does not carry `T` across `T_rad` within a call. This holds for `T_rad` ≲ 3e3 K,
+   since Ly α cooling has no background term; and not for the kinetic steps of
+   `rosenbrock_rodas3` and `per_species_substep`, which do not test for a crossing.
+   With `shield.J_LW21 > 0` the Lyman–Werner channels (H₂, HD, H⁻;
+   [physics, §7.2.1](physics/07_external_irradiation.md)) are part of the reaction
+   rates. They act at fixed specific internal energy: their part of the composition
+   change does not enter `Lambda_chem`.
 4. Above `saha_threshold_nH` (subject to `saha_nonthermal_tol` with non-thermal
    ionisation) the composition is the model's Saha state at `T` and the step solves the
    same energy equation for `T` alone.
 5. Each accepted step is projected onto the element and charge invariants (refused,
    and the step shortened, if the repair exceeds the tolerance weights), then gets the
-   operator-split channels:
+   operator-split channels ([numerics, Chapter 4](numerics/04_conservation.md)):
    - **Lyman–Werner** after a Saha step (if `shield.J_LW21 > 0`) — the same three
      channels as first-order exponential decay over the step width;
    - **X-ray secondary ionization / heating** (if `shield.zeta_X > 0`, `ARCHE_XRAY`).
 6. Returns the width-weighted means of the step rates,
    `Lambda_net = Lambda_line + Lambda_cnt + Lambda_chem − Gamma_CR (− Gamma_X)`,
    with `k_gas`, `k_gr`, `tau_cnt`, `esc_cnt` and `T_gr_K` of the end state.
+
+**What the tolerances bound.** `rtol`, `atol` and `rtol_T` bound the local error (an
+RMS over the species and T, so one component may exceed its weight), not the accuracy
+of the call's result: the steps are first order, so the error accumulated over a call
+falls only as about `rtol`^½. At the default `rtol` = `rtol_T` = 1e-4 it can reach the
+order of 1 % of an abundance over one long call. In the collapse applications the
+error from the outer time step dominates instead.
+
+**Convergence in the caller's `dt`.** First hold `dt` fixed and tighten `rtol`, `atol`
+and `rtol_T` (or set `internal_max_step`) until the result changes by much less than it
+does when `dt` is halved. The boundaries of the calls decide which internal steps are
+accepted, so the difference between successive halvings of `dt` reflects the internal
+tolerances and need not decrease, even in a fixed-density one-zone run; a small
+difference does not bound the error of the result. `rtol` = 1e-6 with `atol` = 1e-18,
+or an `internal_max_step` of a few per cent of `dt`, lowers this floor by about two
+orders of magnitude. Keep the history for successive calls of the same physical cell,
+and reset it when a cell is reused for another (§7.4).
+
+**Other integrators.** `params.integrator` and `params.solver` (§5) replace the steps of
+items 2 and 3 by another method; items 4 to 6 stay. The methods, their constants and
+the conditions under which a call returns to backward Euler are in
+[numerics, Chapter 5](numerics/05_optional_integrators.md).
+
+**Counters.** `SolveStatus` counts the work of a call. Besides the attempts, the
+rejections by reason and the Newton iterations (which for BDF include every linear
+solve):
+
+| Field (C++ `SolveStatus` only) | Counts |
+|---|---|
+| `trad_resolves`, `trad_resolve_failures` | steps solved again because the mean of the radiative term carried `T` across `T_rad`, and the failures among them (each refuses the attempt) |
+| `bdf_handovers`, `bdf_returns` | whether the call went over to BDF, and whether it went back |
+| `bdf_steps`, `bdf_order1_steps` | accepted BDF steps, and those of order 1 |
+| `bdf_newton_evaluations` | residual evaluations in the BDF solves, without the matrix assembly |
 
 ---
 
@@ -871,19 +1285,29 @@ For the metal network swap the `prim_*` calls for `metal_*`, use `ChemStateMG` /
 `metal_grain::`, set `params.Z_metal` and `params.T_gr_K`, fill the metal column
 densities, and feed `r.T_gr_K` back into `params.T_gr_K` each step.
 
+A host that stores `y[]` in `float` copies it through the registry calls of §7.6
+instead of steps 1) and 4), with the element totals of each cell kept in `float`.
+
 ---
 
 ## 11. Physical constants (`arche::phys`, via `core/state.h`)
 
+Values are CODATA 2022 converted to CGS (`src/include/core/state.h`, namespace `arche::phys`);
+`k_B`, `h_P` and `eV_to_erg` are exact (defined in the SI),
+and `G` is known to 6 significant digits.
+
 | constant | value | unit |
 |---|---|---|
-| `k_B` | 1.380662×10⁻¹⁶ | erg K⁻¹ |
-| `h_P` | 6.626176×10⁻²⁷ | erg s |
-| `m_p` | 1.67262×10⁻²⁴ | g |
-| `m_e` | 9.19941×10⁻²⁸ | g |
-| `G` | 6.6720×10⁻⁸ | cm³ g⁻¹ s⁻² |
-| `sigma_B` | 5.67×10⁻⁵ | erg cm⁻² s⁻¹ K⁻⁴ |
-| `eV_to_erg` | 1.6022×10⁻¹² | erg eV⁻¹ |
+| `k_B` | 1.380649×10⁻¹⁶ | erg K⁻¹ |
+| `k_B_eV` | 8.617333262×10⁻⁵ | eV K⁻¹ |
+| `h_P` | 6.62607015×10⁻²⁷ | erg s |
+| `hbar` | 1.054571817×10⁻²⁷ | erg s |
+| `m_p` | 1.672621926×10⁻²⁴ | g |
+| `m_e` | 9.109383714×10⁻²⁸ | g |
+| `qe` | 4.803204713×10⁻¹⁰ | statC |
+| `G` | 6.67430×10⁻⁸ | cm³ g⁻¹ s⁻² |
+| `sigma_B` | 5.670374419×10⁻⁵ | erg cm⁻² s⁻¹ K⁻⁴ |
+| `eV_to_erg` | 1.602176634×10⁻¹² | erg eV⁻¹ |
 
 ## Network / abundance constants (`core/species_index.h`)
 
