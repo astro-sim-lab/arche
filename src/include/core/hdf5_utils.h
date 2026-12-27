@@ -15,6 +15,8 @@
 //
 #pragma once
 
+#include "fast_math.h"
+
 #include <hdf5.h>
 
 #include <stdexcept>

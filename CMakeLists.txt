@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(arche VERSION 2.0.1 LANGUAGES C CXX)
+project(arche VERSION 2.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -47,6 +47,7 @@ find_package(HDF5 REQUIRED COMPONENTS C)
 add_library(arche STATIC
     src/lib/arche_api.cc
     src/lib/arche_capi.cc
+    src/lib/arche_float_io.cc
     src/thermo/eos.cc
     src/cooling/cooling_memo.cc
 )
@@ -143,6 +144,7 @@ if(ARCHE_INSTALL)
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/arche/api
     )
     install(FILES
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/include/core/fast_math.h
         ${CMAKE_CURRENT_SOURCE_DIR}/src/include/core/state.h
         ${CMAKE_CURRENT_SOURCE_DIR}/src/include/core/species_index.h
         ${CMAKE_CURRENT_SOURCE_DIR}/src/include/core/species_catalog.h
@@ -173,3 +175,19 @@ endif()
 
 # --- applications ---
 add_subdirectory(src)
+
+# --- tests of the ff_gamma collapse mode (tests/ff_gamma/) and of the public
+# API (tests/api/); not built by default, run with tools/ci/run_ff_gamma.sh and
+# tools/ci/run_api.sh.  Only when ARCHE is the top-level project, so that an
+# embedding project gets no test targets.
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    add_subdirectory(tests/ff_gamma)
+    add_subdirectory(tests/api)
+endif()
+
+# --- tests (CTest) ---
+option(ARCHE_BUILD_TESTS "Build CTest regression tests (tests/)" OFF)
+if(ARCHE_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

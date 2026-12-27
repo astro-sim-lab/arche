@@ -2,6 +2,8 @@
 // Licensed under the MIT found in the
 // https://github.com/astro-sim-lab/arche/blob/main/LICENSE
 #pragma once
+
+#include "fast_math.h"
 // ---------------------------------------------------------------------------
 // exact_memo.h — the last results of a pure function, keyed by the bits of its inputs
 //
@@ -29,6 +31,24 @@ class ExactMemo {
       }
     }
     return false;
+  }
+
+  // The kept outputs for `in`, without copying them.  hit = false: the entry (the
+  // oldest one once all K are in use) now carries the key `in` and the caller fills
+  // the returned outputs before its next use of the memo.
+  std::array<double, NV>& slot(const std::array<double, NK>& in, bool& hit) {
+    for (int i = 0; i < n_; ++i) {
+      if (std::memcmp(in_[i].data(), in.data(), sizeof(double) * NK) == 0) {
+        hit = true;
+        return out_[i];
+      }
+    }
+    hit = false;
+    const int i = next_;
+    in_[i] = in;
+    next_ = (next_ + 1) % K;
+    if (n_ < K) ++n_;
+    return out_[i];
   }
 
   // Replaces the oldest entry once all K are in use.

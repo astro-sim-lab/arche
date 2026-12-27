@@ -2,14 +2,24 @@
 # Licensed under the MIT found in the
 # https://github.com/astro-sim-lab/arche/blob/main/LICENSE
 #
-# Collapse tests on every pull request (see tests/collapse/ and
-# tools/ci/run_local.sh, which runs the same cells on a local machine).
+# Collapse tests on pull requests that change the code, the data, the build or
+# the tests (the paths below; a pull request that changes only documentation
+# does not run them), and on demand (workflow_dispatch).  See tests/collapse/
+# and tools/ci/run_local.sh, which runs the same cells on a local machine.
 #
-#   grid     the grid G (160 cells) on g++ -march=x86-64-v3, in 8 shards
+#   grid     the grid G (161 cells) on g++ -march=x86-64-v3, in 8 shards
 #   subset   the subset S (16 cells) on icpx -march=x86-64-v3 and on g++ without -march (FMA off)
 #   build    ARCHE_XRAY=ON build, install + integration/ consumers
-#   lint     mypy --strict and ruff on tests/collapse, self-test of the J3 comparison
+#   ff-gamma tests of the ff_gamma collapse mode (tests/ff_gamma/) on g++ -march=x86-64-v3
+#   api      tests of the public API of libarche (tests/api/) on g++ -march=x86-64-v3, ARCHE_XRAY OFF and ON
+#   ctest    CTest regression tests (tests/CMakeLists.txt, ARCHE_BUILD_TESTS=ON) on g++ -march=x86-64-v3
+#   lint     mypy --strict and ruff on the Python tests, self-test of the J3 comparison
 #   report   all shards together (G3) and the cross-build comparison of S (J3)
+#
+# The jobs run in the public repository astro-sim-lab/arche, to which this file is
+# copied unchanged, and on demand (workflow_dispatch) in any repository.  In other
+# repositories, such as the development repository, a pull request skips every job
+# and starts no runner; run tools/ci/run_local.sh there and report its result.
 #
 # AVX-512 builds (-march=x86-64-v4) are not run here because the hosted
 # runners need not have AVX-512; run tools/ci/run_local.sh --march x86-64-v4
@@ -19,6 +29,17 @@ name: collapse-tests
 
 on:
   pull_request:
+    paths:
+      - 'src/**'
+      - 'data/**'
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'tests/**'
+      - 'tools/ci/**'
+      - 'integration/**'
+      - 'params/**'
+      - 'run_collapse.sh'
+      - '.github/workflows/**'
   workflow_dispatch:
 
 concurrency:
@@ -31,6 +52,7 @@ env:
 jobs:
   grid:
     name: G, g++ x86-64-v3 (${{ matrix.shard }}/8)
+    if: github.repository == 'astro-sim-lab/arche' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -63,6 +85,7 @@ jobs:
 
   subset:
     name: S, ${{ matrix.label }}
+    if: github.repository == 'astro-sim-lab/arche' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -130,6 +153,7 @@ jobs:
 
   build:
     name: XRAY build, install and consumers
+    if: github.repository == 'astro-sim-lab/arche' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -160,8 +184,72 @@ jobs:
             grep -q "solver_failed=0" "$app.out"
           done
 
+  ff-gamma:
+    name: ff_gamma tests, g++ x86-64-v3
+    if: github.repository == 'astro-sim-lab/arche' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $APT_PACKAGES
+      - name: Build and run
+        run: tools/ci/run_ff_gamma.sh --compiler gcc --march x86-64-v3 --build-dir build --out-dir results/ff_gamma
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ff-gamma
+          path: results/ff_gamma/*.log
+          if-no-files-found: warn
+
+  api:
+    name: API tests, g++ x86-64-v3 (ARCHE_XRAY OFF, ON)
+    if: github.repository == 'astro-sim-lab/arche' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $APT_PACKAGES
+      - name: Build and run (ARCHE_XRAY=OFF)
+        run: tools/ci/run_api.sh --compiler gcc --march x86-64-v3 --build-dir build --out-dir results/api
+      - name: Build and run (ARCHE_XRAY=ON)
+        run: tools/ci/run_api.sh --compiler gcc --march x86-64-v3 --xray --build-dir build-xray --out-dir results/api-xray
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api
+          path: |
+            results/api/*.log
+            results/api-xray/*.log
+          if-no-files-found: warn
+
+  ctest:
+    name: CTest, g++ x86-64-v3
+    if: github.repository == 'astro-sim-lab/arche' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $APT_PACKAGES
+      - name: Build and run
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DARCHE_MARCH=x86-64-v3 -DARCHE_BUILD_TESTS=ON
+          cmake --build build -j "$(nproc)"
+          ctest --test-dir build --output-on-failure
+
   lint:
-    name: Lint (tests/collapse)
+    name: Lint (tests/collapse, tests/ff_gamma)
+    if: github.repository == 'astro-sim-lab/arche' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -171,14 +259,15 @@ jobs:
           python3 -m venv /tmp/lint
           /tmp/lint/bin/pip install --quiet mypy==2.4.1 ruff==0.15.4 numpy h5py
           /tmp/lint/bin/mypy --strict tests/collapse
-          /tmp/lint/bin/ruff check --line-length 120 tests/collapse
-          /tmp/lint/bin/ruff format --check --line-length 120 tests/collapse
+          /tmp/lint/bin/mypy --strict tests/ff_gamma/ff_gamma_app_check.py tests/metal_option_app_check.py tests/invalid_settings_app_check.py
+          /tmp/lint/bin/ruff check --line-length 120 tests/collapse tests/ff_gamma tests/metal_option_app_check.py tests/invalid_settings_app_check.py
+          /tmp/lint/bin/ruff format --check --line-length 120 tests/collapse tests/ff_gamma tests/metal_option_app_check.py tests/invalid_settings_app_check.py
           /tmp/lint/bin/python tests/collapse/check_runs.py --self-test
 
   report:
     name: Report (all shards, cross-build)
     needs: [grid, subset]
-    if: always()
+    if: always() && (github.repository == 'astro-sim-lab/arche' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

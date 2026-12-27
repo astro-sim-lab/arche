@@ -10,6 +10,8 @@
 //   - HI secondary ionization:  secion_HI2nd()
 //   - HeI secondary ionization: secion_HeI2nd()
 //   - Gas heating:              secion_heat()
+// and the effective ionization rates per atom built from them:
+//   ionization_rates()
 //
 // Fitting is based on Shull & van Steenberg (1985), ApJ, 298, 268 (Table 1),
 // with improvements following Ricotti, Gnedin & Shull (2002), ApJ, 575, 33.
@@ -20,14 +22,18 @@
 //   sigma_HeII_Verner96() — He II (1s, H-like)
 //
 // Convention for xe (electron fraction):
-//   xe = y[e] / (1 + yHe)   where y[e] = ne/nH, yHe = 8.33e-2
-//   This differs slightly from Sugimura's xe = ne/(nH+nHe), but the
-//   relative error is < ~8% since yHe << 1.
+//   xe = y[e] / (1 + yHe)   where y[e] = ne/nH, yHe = He nuclei per H nucleus:
+//   Sugimura's xe = ne/(nH+nHe).  yHe is the reference 8.33e-2 by default
+//   (MassPerH::Constant) and the He nuclei of the cell's y with
+//   MassPerH::Composition (solve/chemistry.h apply_photo_split).
 // ---------------------------------------------------------------------------
 
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <limits>
+
+#include "core/finite.h"  // arche::is_finite, is_nan, is_inf (finite-math-only safe)
 
 namespace arche {
 namespace xray {
@@ -176,6 +182,62 @@ static inline double secion_heat(double E0_eV, double xe) {
 
   const double Efrac = 1.0 - std::pow(1.0 - std::pow(xe, a), b);
   return Efrac * E0_eV;  // [eV]
+}
+
+// ---------------------------------------------------------------------------
+// ionization_rates(zeta_X, E_X_eV, y_H, y_He, xe)
+//
+// Effective ionization rates per neutral atom [s^-1] for one photon energy E_X:
+//   zeta_X_He   = zeta_X sigma_HeI(E_X) / sigma_HI(E_X)   (primary, per He atom)
+//   zeta_eff_H  = zeta_X (1 + Phi_H(E_X - 13.6))
+//               + zeta_X_He Phi_H(E_X - 24.6) y_He / y_H
+//   zeta_eff_He = zeta_X_He (1 + Phi_He(E_X - 24.6))
+//               + zeta_X Phi_He(E_X - 13.6) y_H / y_He
+// zeta_X is the primary rate per H atom, y_H and y_He the neutral H and He
+// abundances per H nucleus, Phi = secion_HI2nd / secion_HeI2nd (secondary
+// ionizations per primary electron, 0 below 28 eV).  The cross terms convert the
+// secondary ionizations of the other element's photoelectrons into a rate per atom
+// of this element, so y_H zeta_eff_H + y_He zeta_eff_He counts every ionization
+// once (Inayoshi & Omukai 2011, MNRAS 416, 2748, Sec. 2.4.3).  A cross term is 0
+// when its target abundance is 0.
+// ---------------------------------------------------------------------------
+struct IonizationRates {
+  double zeta_X_He = 0.0;    // primary He I rate per He atom [s^-1]
+  double zeta_eff_H = 0.0;   // H I ionizations per H atom [s^-1]
+  double zeta_eff_He = 0.0;  // He I ionizations per He atom [s^-1]
+};
+
+static inline IonizationRates ionization_rates(double zeta_X, double E_X_eV,
+                                               double y_H, double y_He,
+                                               double xe) {
+  IonizationRates r;
+  const double sig_HI = sigma_HI_Verner96(E_X_eV);
+  const double sig_HeI = sigma_HeI_Verner96(E_X_eV);
+  r.zeta_X_He = (sig_HI > 0.0) ? zeta_X * (sig_HeI / sig_HI) : 0.0;
+
+  const double E_prim_HI = E_X_eV - 13.6;
+  const double E_prim_HeI = E_X_eV - 24.6;
+  const double Phi_H_fromH =
+      (E_prim_HI >= 28.0) ? secion_HI2nd(E_prim_HI, xe) : 0.0;
+  const double Phi_H_fromHe =
+      (E_prim_HeI >= 28.0) ? secion_HI2nd(E_prim_HeI, xe) : 0.0;
+  const double Phi_He_fromH =
+      (E_prim_HI >= 28.0) ? secion_HeI2nd(E_prim_HI, xe) : 0.0;
+  const double Phi_He_fromHe =
+      (E_prim_HeI >= 28.0) ? secion_HeI2nd(E_prim_HeI, xe) : 0.0;
+
+  // The abundance ratio is bounded by the largest double, so that a subnormal target
+  // abundance gives a large finite rate (the caller's 1 - exp(-zeta dt) then ionizes
+  // all of it) instead of inf.
+  auto ratio = [](double num, double den) {
+    const double q = num / den;
+    return arche::is_finite(q) ? q : std::numeric_limits<double>::max();
+  };
+  r.zeta_eff_H = zeta_X * (1.0 + Phi_H_fromH);
+  if (y_H > 0.0) r.zeta_eff_H += r.zeta_X_He * Phi_H_fromHe * ratio(y_He, y_H);
+  r.zeta_eff_He = r.zeta_X_He * (1.0 + Phi_He_fromHe);
+  if (y_He > 0.0) r.zeta_eff_He += zeta_X * Phi_He_fromH * ratio(y_H, y_He);
+  return r;
 }
 
 }  // namespace xray

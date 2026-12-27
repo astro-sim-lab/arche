@@ -21,7 +21,7 @@
 // 1-D collapse app) purely for illustration.
 //
 // Environment variables:
-//   METAL_ZETA0     — CR ionization rate [s^-1]      (required)
+//   METAL_ZETA0     — unattenuated CR ionization rate [s^-1] (required)
 //   METAL_Z_METAL   — metallicity [Z_sun]             (required)
 //   METAL_CHEM_TABLE — path to metal_grain.h5 chemistry table  (optional,
 //                       default: compile-time METAL_CHEM_TABLE)
@@ -35,14 +35,15 @@
 //   default: 1e10) METAL_CR_ATTEN_COL_DENS   — CR attenuation column density [g
 //   cm^-2]
 //                                (optional, default: 96.0, must be > 0)
-//   METAL_CR_ATTEN_SECOND_FRAC — secondary CR attenuation fraction
-//                                (optional, default: 7.6e-2, must be >= 0)
-//   METAL_CR_METAL_BKGND      — CR metal floor coefficient
-//                                (optional, default: 1.4e-22, must be >= 0)
-//   METAL_SRA_RATE            — short-lived radionuclide ionization scale
-//                                (optional, default: 0.0, must be >= 0)
-//   METAL_LRA_RATE            — long-lived radionuclide ionization scale
-//                                (optional, default: 0.0, must be >= 0)
+//   METAL_CR_ATTEN_SECOND_FRAC — short-lived radionuclide fraction of the
+//                                 unattenuated CR rate (optional, 0.076).
+//   METAL_CR_METAL_BKGND — long-lived radionuclide rate per solar metallicity
+//                          [s^-1] (optional, 1.4e-22).
+//   METAL_SRA_RATE — optional scale of 7.6e-19 s^-1 for the short-lived term.
+//   METAL_LRA_RATE — optional scale of 1.4e-22 Z s^-1 for the long-lived term.
+//   A scale set with the coefficient of the same term (SRA_RATE with
+//   CR_ATTEN_SECOND_FRAC, LRA_RATE with CR_METAL_BKGND) stops the run (exit 1).
+//   Radionuclide rates follow Nakauchi et al. (2021), eqs. (13)-(14).
 //   METAL_C_GAS_FRAC          — initial C gas fraction (optional, default:
 //   0.28, [0,1]) METAL_O_GAS_FRAC          — initial O gas fraction (optional,
 //   default: 0.54, [0,1]) METAL_MG_GAS_FRAC         — initial Mg gas
@@ -54,6 +55,20 @@
 //   default: 0.0) METAL_ABUNDANCE_SET       — abundance preset name (optional,
 //   default: solar)
 //                                currently supported: solar, default
+//   METAL_GRAIN_BALANCE       — not read: the demo uses tgas_field (the
+//                                default before emitter_field) and stops on
+//                                any other value
+//   METAL_PHOTO_REVERSE_FIELD — not read: the demo uses tgas (the default
+//                                before mix) and stops on any other value
+//   METAL_H2HEAT_NCR, METAL_H2HEAT_CASCADE_* — not read: the demo uses
+//                                omukai2000 (the default before cascade) and
+//                                stops on any other value
+//   METAL_LW_SPECTRUM, METAL_LW_TBB — not read: the demo uses the flat
+//                        spectrum (the default) and stops on any other value
+//   METAL_WATER_CHAIN_RATES   — not read: the demo uses default and stops
+//                                on any other value
+//   METAL_OI_H_COEF, METAL_CI_H_COEF, METAL_FS_* — not read: the demo uses
+//                                the defaults and stops on any other value
 
 #include <algorithm>
 #include <cmath>
@@ -63,18 +78,176 @@
 #include <string>
 
 #include "api/arche_api.h"  // non-template facade: MetalCell, chem_full_step_metal
+#include "cooling/cooling_grain.h"  // parse_grain_balance
+#include "cooling/fs_collision_coef.h"  // parse_fs_choice
+#include "cooling/h2_formation_heating.h"  // parse_h2heat_ncr
+#include "kinetics/lw_spectrum.h"  // parse_lw_spectrum
+#include "kinetics/photo_reverse_field.h"  // parse_photo_reverse_field
+#include "metal_ionization.h"
 #include "solve/chemistry.h"  // kernel helper still used directly: c_H2
 
 int main() {
-  constexpr double kCrAttenuColDens = 96.0;
-  constexpr double kCrAttenuSecondFrac = 7.6e-2;
-  constexpr double kCrMetalBkgnd = 1.4e-22;
-  constexpr double kSraRateDefault = 0.0;
-  constexpr double kLraRateDefault = 0.0;
   constexpr double kTcrDesorp = 70.0;
   constexpr double kCgasFrac = arche::metal_grain::c_gas_frac_default;
   constexpr double kOgasFrac = arche::metal_grain::o_gas_frac_default;
   constexpr double kMggasFrac = arche::metal_grain::mg_gas_frac_default;
+
+  // ── METAL_GRAIN_BALANCE: not read by this demo ─────────────────────────────
+  // The demo always uses the grain energy balance tgas_field
+  // (cooling/cooling_grain.h), the default before emitter_field; it sets it in
+  // params below, as ChemParams{} has emitter_field.  It stops on an invalid
+  // or another value instead of ignoring the variable.
+  if (const char* env_gb = std::getenv("METAL_GRAIN_BALANCE");
+      env_gb && env_gb[0] != '\0') {
+    arche::GrainBalance gb = arche::GrainBalance::TgasField;
+    if (!arche::parse_grain_balance(env_gb, gb)) {
+      std::fprintf(stderr, "ERROR: METAL_GRAIN_BALANCE='%s' is not one of %s\n",
+                   env_gb, arche::kGrainBalanceNames);
+      return 1;
+    }
+    if (gb != arche::GrainBalance::TgasField) {
+      std::fprintf(stderr,
+                   "ERROR: metal_chem does not read METAL_GRAIN_BALANCE='%s'; "
+                   "it uses tgas_field only.  Unset the variable or run "
+                   "metal_collapse\n",
+                   env_gb);
+      return 1;
+    }
+  }
+
+  // ── METAL_PHOTO_REVERSE_FIELD: not read by this demo ───────────────────────
+  // The demo always uses the field tgas of the photon-emitting reverse
+  // reactions (kinetics/photo_reverse_field.h), the default before mix; it
+  // sets it in params below.  As for METAL_GRAIN_BALANCE, it stops on an
+  // invalid or another value.
+  if (const char* env_pr = std::getenv("METAL_PHOTO_REVERSE_FIELD");
+      env_pr && env_pr[0] != '\0') {
+    arche::PhotoReverseField pr = arche::PhotoReverseField::Tgas;
+    if (!arche::parse_photo_reverse_field(env_pr, pr)) {
+      std::fprintf(stderr,
+                   "ERROR: METAL_PHOTO_REVERSE_FIELD='%s' is not one of tgas, "
+                   "mix\n",
+                   env_pr);
+      return 1;
+    }
+    if (pr != arche::PhotoReverseField::Tgas) {
+      std::fprintf(stderr,
+                   "ERROR: metal_chem does not read "
+                   "METAL_PHOTO_REVERSE_FIELD='%s'; it uses tgas only.  Unset "
+                   "the variable or run metal_collapse\n",
+                   env_pr);
+      return 1;
+    }
+  }
+
+  // ── METAL_WATER_CHAIN_RATES: not read by this demo ─────────────────────────
+  // The demo always uses the default coefficients of reactions 348, 377, 410
+  // (models/metal_grain/reaction_metal.h).  As for METAL_GRAIN_BALANCE, it
+  // stops on an invalid or a non-default value.
+  if (const char* env_wc = std::getenv("METAL_WATER_CHAIN_RATES");
+      env_wc && env_wc[0] != '\0') {
+    bool rate22 = false;
+    if (!arche::parse_water_chain_rates(env_wc, rate22)) {
+      std::fprintf(stderr,
+                   "ERROR: METAL_WATER_CHAIN_RATES='%s' is not one of %s\n",
+                   env_wc, arche::kWaterChainRatesNames);
+      return 1;
+    }
+    if (rate22) {
+      std::fprintf(stderr,
+                   "ERROR: metal_chem does not read "
+                   "METAL_WATER_CHAIN_RATES='%s'; it uses default only.  Unset "
+                   "the variable or run metal_collapse\n",
+                   env_wc);
+      return 1;
+    }
+  }
+
+  // ── METAL_OI_H_COEF, METAL_CI_H_COEF, METAL_FS_*: not read by this demo ───
+  // The demo always uses the default collision coefficients of the O I and
+  // C I fine-structure cooling (cooling/fs_collision_coef.h).  As for
+  // METAL_GRAIN_BALANCE, it stops on an invalid or a non-default value.
+  {
+    bool fs_ok = true;
+    auto reject = [&fs_ok](const char* var, auto def) {
+      const char* env = std::getenv(var);
+      if (!env || env[0] == '\0') return;
+      auto v = def;
+      if (!arche::parse_fs_choice(env, v)) {
+        std::fprintf(stderr, "ERROR: %s='%s' is not one of %s\n", var, env,
+                     arche::fs_choice_names<decltype(def)>().c_str());
+        fs_ok = false;
+      } else if (v != def) {
+        std::fprintf(stderr,
+                     "ERROR: metal_chem does not read %s='%s'; it uses %s "
+                     "only.  Unset the variable or run metal_collapse\n",
+                     var, env, arche::fs_choice_name(def));
+        fs_ok = false;
+      }
+    };
+    const arche::FsCollisionCoef d{};
+    reject("METAL_OI_H_COEF", d.oi_h);
+    reject("METAL_CI_H_COEF", d.ci_h);
+    reject("METAL_FS_H2_COEF", d.h2);
+    reject("METAL_FS_ELECTRON_COEF", d.electron);
+    reject("METAL_FS_HE", d.he);
+    if (!fs_ok) return 1;
+  }
+
+  // ── METAL_H2HEAT_NCR: not read by this demo ─────────────────────────────────
+  // The demo always uses the critical density omukai2000 of the H2 formation
+  // heating (cooling/h2_formation_heating.h), the default before cascade; it
+  // sets it in params below.  It stops on an invalid or another value instead
+  // of ignoring the variable.
+  if (const char* env_ncr = std::getenv("METAL_H2HEAT_NCR");
+      env_ncr && env_ncr[0] != '\0') {
+    arche::H2HeatNcr ncr = arche::H2HeatNcr::Omukai2000;
+    if (!arche::parse_h2heat_ncr(env_ncr, ncr)) {
+      std::fprintf(stderr, "ERROR: METAL_H2HEAT_NCR='%s' is not one of %s\n",
+                   env_ncr, arche::kH2HeatNcrNames);
+      return 1;
+    }
+    if (ncr != arche::H2HeatNcr::Omukai2000) {
+      std::fprintf(stderr,
+                   "ERROR: metal_chem does not read METAL_H2HEAT_NCR='%s'; it "
+                   "uses omukai2000 only.  Unset the variable or run "
+                   "metal_collapse\n",
+                   env_ncr);
+      return 1;
+    }
+  }
+  // METAL_H2HEAT_CASCADE_*: not read either (they belong to cascade).
+  for (const char* key : {"SPLIT", "GRAIN", "GRAIN_WEIGHTS", "HIGHV", "ROT",
+                          "XROT", "LOWT"}) {
+    const std::string var = std::string("METAL_H2HEAT_CASCADE_") + key;
+    if (const char* env = std::getenv(var.c_str()); env && env[0] != '\0') {
+      std::fprintf(stderr,
+                   "ERROR: metal_chem does not read %s='%s'; unset the variable "
+                   "or run metal_collapse\n",
+                   var.c_str(), env);
+      return 1;
+    }
+  }
+  // METAL_LW_SPECTRUM, METAL_LW_TBB: not read either (kinetics/lw_spectrum.h);
+  // the demo uses the flat spectrum.
+  if (const char* env = std::getenv("METAL_LW_SPECTRUM"); env && env[0] != '\0') {
+    arche::LwSpectrum shape = arche::LwSpectrum::Flat;
+    if (!arche::parse_lw_spectrum(env, shape) ||
+        shape != arche::LwSpectrum::Flat) {
+      std::fprintf(stderr,
+                   "ERROR: metal_chem does not read METAL_LW_SPECTRUM='%s'; it uses "
+                   "flat only.  Unset the variable or run metal_collapse\n",
+                   env);
+      return 1;
+    }
+  }
+  if (const char* env = std::getenv("METAL_LW_TBB"); env && env[0] != '\0') {
+    std::fprintf(stderr,
+                 "ERROR: metal_chem does not read METAL_LW_TBB='%s'; unset the "
+                 "variable or run metal_collapse\n",
+                 env);
+    return 1;
+  }
 
   // ── Chemistry table (HDF5) ────────────────────────────────────────────────
   const char* env_table = std::getenv("METAL_CHEM_TABLE");
@@ -140,107 +313,23 @@ int main() {
   };
 
   nH = getenv_dbl("METAL_XNH", nH);
+  if (!(nH > 0.0) || !std::isfinite(nH)) {
+    std::fprintf(stderr, "ERROR: METAL_XNH must be finite and positive, got %g\n", nH);
+    return 1;
+  }
   T_K = getenv_dbl("METAL_T_K", T_K);
   nstep = getenv_int("METAL_NSTEPS", nstep);
   dt = getenv_dbl("METAL_DT", dt);
   double zred = getenv_dbl("METAL_REDSHIFT", 0.0);
   double jlw21 = getenv_dbl("METAL_JLW21", 0.0);
 
-  double cr_atten_col_dens = kCrAttenuColDens;
-  double cr_atten_second_frac = kCrAttenuSecondFrac;
-  double cr_metal_bkgnd = kCrMetalBkgnd;
-  double sra_rate = kSraRateDefault;
-  double lra_rate = kLraRateDefault;
+  metal_ionization::Rates ionization;
   double t_cr_desorp = kTcrDesorp;
   double c_gas_frac = kCgasFrac;
   double o_gas_frac = kOgasFrac;
   double mg_gas_frac = kMggasFrac;
 
-  const char* env_cr_col = std::getenv("METAL_CR_ATTEN_COL_DENS");
-  if (env_cr_col && env_cr_col[0] != '\0') {
-    try {
-      cr_atten_col_dens = std::stod(env_cr_col);
-    } catch (...) {
-      std::fprintf(
-          stderr, "ERROR: METAL_CR_ATTEN_COL_DENS='%s' is not a valid number\n",
-          env_cr_col);
-      return 1;
-    }
-    if (!(cr_atten_col_dens > 0.0)) {
-      std::fprintf(stderr,
-                   "ERROR: METAL_CR_ATTEN_COL_DENS must be > 0, got %s\n",
-                   env_cr_col);
-      return 1;
-    }
-  }
-
-  const char* env_cr_second = std::getenv("METAL_CR_ATTEN_SECOND_FRAC");
-  if (env_cr_second && env_cr_second[0] != '\0') {
-    try {
-      cr_atten_second_frac = std::stod(env_cr_second);
-    } catch (...) {
-      std::fprintf(
-          stderr,
-          "ERROR: METAL_CR_ATTEN_SECOND_FRAC='%s' is not a valid number\n",
-          env_cr_second);
-      return 1;
-    }
-    if (cr_atten_second_frac < 0.0) {
-      std::fprintf(stderr,
-                   "ERROR: METAL_CR_ATTEN_SECOND_FRAC must be >= 0, got %s\n",
-                   env_cr_second);
-      return 1;
-    }
-  }
-
-  const char* env_cr_bkg = std::getenv("METAL_CR_METAL_BKGND");
-  if (env_cr_bkg && env_cr_bkg[0] != '\0') {
-    try {
-      cr_metal_bkgnd = std::stod(env_cr_bkg);
-    } catch (...) {
-      std::fprintf(stderr,
-                   "ERROR: METAL_CR_METAL_BKGND='%s' is not a valid number\n",
-                   env_cr_bkg);
-      return 1;
-    }
-    if (cr_metal_bkgnd < 0.0) {
-      std::fprintf(stderr, "ERROR: METAL_CR_METAL_BKGND must be >= 0, got %s\n",
-                   env_cr_bkg);
-      return 1;
-    }
-  }
-
-  const char* env_sra_rate = std::getenv("METAL_SRA_RATE");
-  if (env_sra_rate && env_sra_rate[0] != '\0') {
-    try {
-      sra_rate = std::stod(env_sra_rate);
-    } catch (...) {
-      std::fprintf(stderr, "ERROR: METAL_SRA_RATE='%s' is not a valid number\n",
-                   env_sra_rate);
-      return 1;
-    }
-    if (sra_rate < 0.0) {
-      std::fprintf(stderr, "ERROR: METAL_SRA_RATE must be >= 0, got %s\n",
-                   env_sra_rate);
-      return 1;
-    }
-  }
-
-  const char* env_lra_rate = std::getenv("METAL_LRA_RATE");
-  if (env_lra_rate && env_lra_rate[0] != '\0') {
-    try {
-      lra_rate = std::stod(env_lra_rate);
-    } catch (...) {
-      std::fprintf(stderr, "ERROR: METAL_LRA_RATE='%s' is not a valid number\n",
-                   env_lra_rate);
-      return 1;
-    }
-    if (lra_rate < 0.0) {
-      std::fprintf(stderr, "ERROR: METAL_LRA_RATE must be >= 0, got %s\n",
-                   env_lra_rate);
-      return 1;
-    }
-  }
+  if (!metal_ionization::parse_env(ionization)) return 1;
 
   const char* env_tcr = std::getenv("METAL_T_CR_DES");
   if (env_tcr && env_tcr[0] != '\0') {
@@ -358,17 +447,23 @@ int main() {
   params.Z_metal = Z_metal;
   params.T_gr_K = params.T_rad;  // initial grain temperature = CMB temperature
   params.T_cr_desorp = t_cr_desorp;
+  // The demo keeps the earlier choices (ChemParams{} has Cascade, EmitterField
+  // and Mix).
+  params.h2heat_ncr = arche::H2HeatNcr::Omukai2000;
+  params.grain_balance = arche::GrainBalance::TgasField;
+  params.photo_reverse_field = arche::PhotoReverseField::Tgas;
 
   // ── Print header ──────────────────────────────────────────────────────────
   std::printf(
       "# metal-grain chemistry demo:"
       " nH=%g cm^-3  T_K=%g K  Z=%g Zsun  zeta0=%g s^-1"
-      "  y_e0=%g  y_H2=%g  y_HD=%g  cr_col=%g  cr_sec=%g  cr_bkg=%g"
-      "  sra_rate=%g lra_rate=%g"
+      "  y_e0=%g  y_H2=%g  y_HD=%g  cr_col=%g"
+      "  zeta_sra=%g s^-1  zeta_lra=%g s^-1"
       "  Cgas=%g Ogas=%g Mggas=%g  T_cr_des=%g  abund=%s"
       "  zred=%g  T_rad=%g  J_LW21=%g\n",
-      nH, T_K, Z_metal, zeta0, y_Hp, y_H2, y_HD, cr_atten_col_dens,
-      cr_atten_second_frac, cr_metal_bkgnd, sra_rate, lra_rate, c_gas_frac,
+      nH, T_K, Z_metal, zeta0, y_Hp, y_H2, y_HD, ionization.cr_column,
+      ionization.short_lived(zeta0), ionization.long_lived(Z_metal),
+      c_gas_frac,
       o_gas_frac, mg_gas_frac, t_cr_desorp, abund.name, zred, params.T_rad,
       jlw21);
   std::printf(
@@ -390,21 +485,20 @@ int main() {
     const double lmbd_J =
         std::sqrt(kPi * kKB * T_K / (kGGrav * mu * kMp * rho));
 
-    // Column densities (Jeans-length approximation).
+    // One-sided column densities, from the centre of a core of diameter
+    // lambda_J to its edge (radius lambda_J / 2, or 3 v_D t over which the flow
+    // shifts a line by its Doppler width).
     // NOTE: in a 3-D fluid code these come from column integration.
+    const double r_core = 0.5 * lmbd_J;
     auto Nc = [&](int idx, double mass_amu) -> double {
       const double vD = std::sqrt(2.0 * kKB * T_K / (kMp * mass_amu));
       const double lsh =
-          std::min(lmbd_J, 6.0 * vD * 1.0e13);  // 1e13 s ~ t_Hubble
+          std::min(r_core, 3.0 * vD * 1.0e13);  // 1e13 s ~ t_Hubble
       return y[idx] * nH * lsh;
     };
 
     arche::ChemShielding shield;
-    const double zeta_r_short = sra_rate * 7.6e-19;
-    const double zeta_r_long = lra_rate * 1.4e-22 * Z_metal;
-    shield.zeta = zeta0 * (std::exp(-rho * lmbd_J / cr_atten_col_dens) +
-                           cr_atten_second_frac) +
-                  cr_metal_bkgnd * Z_metal + zeta_r_short + zeta_r_long;
+    shield.zeta = ionization.total(zeta0, rho * r_core, Z_metal);
     shield.Nc_H = Nc(0, 1.0);
     shield.Nc_H2 = Nc(1, 2.0);
     shield.Nc_HD = Nc(12, 3.0);
@@ -415,7 +509,7 @@ int main() {
     shield.Nc_CI = Nc(16, 12.0);
     shield.Nc_OI = Nc(29, 16.0);
     shield.J_LW21 = jlw21;
-    shield.cnt_column = rho * lmbd_J;  // continuum depth = opacity * column
+    shield.cnt_column = rho * r_core;  // continuum depth = opacity * column
 
     st.nH = nH;  // fixed (isothermal/isochoric demo)
     st.T_K = T_K;

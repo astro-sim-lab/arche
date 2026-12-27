@@ -7,6 +7,8 @@
 #include <cmath>
 #include <limits>
 
+#include "core/finite.h"  // arche::is_finite, is_nan, is_inf (finite-math-only safe)
+#include "core/exp_range.h"
 #include "core/state.h"
 #include "kinetics/partition_function.h"
 #include "kinetics/topology.h"
@@ -52,9 +54,20 @@ inline double pow_int(double x, int n) {
 namespace detail {
 
 // ---------------------------------------------------------------------------
-// eval_opacity — bilinear interpolation of the gas Planck-mean opacity table k_prm
-//   (log10 k [cm^2/g], at LTE composition) in (T6, log10 R), T6 = T / 1e6 K,
-//   R = rho / T6^3.
+// eval_opacity — bilinear interpolation of the gas mean opacity table k_prm
+//   (log10 k [cm^2/g]) in (T6, log10 R), T6 = T / 1e6 K, R = rho / T6^3.
+//   750-7000 K: Planck mean at LTE composition.  The entries at 1000-7000 K are
+//   Lenzuni, Chernoff & Salpeter (1991, ApJS 76, 759) Table 11A (dilution factor
+//   w = 1, i.e. LTE; X = 0.72, Y = 0.28), remapped to log10 R (0.92-1.26 times their
+//   table, 0.96-1.04 at 4500-7000 K).  The source of the 750 K row is not
+//   identified.  The values fit a mean without the Lyman continuum (H ground-level
+//   bound-free) but with the H bound-free terms from n >= 2, so the table is below
+//   kappa_P of gas_opacity.h (ground level only) where the Lyman continuum
+//   dominates (ratio down to 0.18; tests/gas_mean_opacity.cc [c]).
+//   8000 K-1e6 K, log10 R <= 1:
+//   OPAL Rosseland mean (Rogers & Iglesias 1992; X = 0.70, Z = 0; includes
+//   Thomson scattering).  The source of the log10 R > 1 entries at
+//   8000-40000 K is not identified.
 // ---------------------------------------------------------------------------
 inline double eval_opacity(double T_K, double rho) {
   static constexpr std::array<double, 57> T6 = {
@@ -323,22 +336,28 @@ inline PrimRateContext build_prim_context(double T_K, double nH, double H,
   c.crit_ratio = nH / c.ncr;
   double ncr_HD = 1.0e2 * c.ncr;
   c.crit_ratio_HD = nH / ncr_HD;
+  // n_cr,He (GA08, eq. 17) falls to ~1e-292 cm^-3 at T ~ 4.7e6 K, where nH / n_cr
+  // overflows to +inf and the blend weight inf/(1+inf) of lte_blend is a NaN.
+  // DBL_MAX gives the weights 1 and ~1e-308, i.e. k_LTE, the
+  // n/n_cr -> infinity limit of the blend (GA08, eq. 13).  Finite ratios are untouched.
+  if (arche::is_inf(c.crit_ratio)) c.crit_ratio = std::numeric_limits<double>::max();
+  if (arche::is_inf(c.crit_ratio_HD)) c.crit_ratio_HD = std::numeric_limits<double>::max();
 
   // LTE/low-density blend sub-rates
-  c.k12v0 = 4.49e-9 * std::pow(T_K, 0.11) * std::exp(-101858.0 / T_K);
-  c.k12LTE = 1.91e-9 * std::pow(T_K, 0.136) * std::exp(-53407.1 / T_K);
-  c.k13v0 = 6.67e-12 * std::sqrt(T_K) * std::exp(-(1.0 + 63593.0 / T_K));
-  c.k13LTE = 3.52e-9 * std::exp(-43900.0 / T_K);
+  c.k12v0 = 4.49e-9 * std::pow(T_K, 0.11) * exp_or_zero(-101858.0 / T_K);
+  c.k12LTE = 1.91e-9 * std::pow(T_K, 0.136) * exp_or_zero(-53407.1 / T_K);
+  c.k13v0 = 6.67e-12 * std::sqrt(T_K) * exp_or_zero(-(1.0 + 63593.0 / T_K));
+  c.k13LTE = 3.52e-9 * exp_or_zero(-43900.0 / T_K);
   c.k21v0 = (5.996e-30 * std::pow(T_K, 4.1881) /
              std::pow(1.0 + 6.761e-6 * T_K, 5.6881)) *
-            std::exp(-54657.4 / T_K);
-  c.k21LTE = 1.3e-9 * std::exp(-53300.0 / T_K);
+            exp_or_zero(-54657.4 / T_K);
+  c.k21LTE = 1.3e-9 * exp_or_zero(-53300.0 / T_K);
   c.k37v0 = std::pow(10.0, -27.029 + 3.801 * c.lgT - 29487.0 / T_K);
   c.k37LTE = std::pow(10.0, -2.729 - 1.75 * c.lgT - 23474.0 / T_K);
-  c.k40v0 = 2.7e-8 * std::pow(T_K, -1.27) * std::exp(-43000.0 / T_K);
-  c.k47v0 = 5.09e-9 * std::pow(T_K, 0.128) * std::exp(-103258.0 / T_K);
-  c.k47LTE = 1.04e-9 * std::pow(T_K, 0.218) * std::exp(-53070.7 / T_K);
-  c.k75v0 = 1.35e-9 * std::pow(T_K, -1.27) * std::exp(-43000.0 / T_K);
+  c.k40v0 = 2.7e-8 * std::pow(T_K, -1.27) * exp_or_zero(-43000.0 / T_K);
+  c.k47v0 = 5.09e-9 * std::pow(T_K, 0.128) * exp_or_zero(-103258.0 / T_K);
+  c.k47LTE = 1.04e-9 * std::pow(T_K, 0.218) * exp_or_zero(-53070.7 / T_K);
+  c.k75v0 = 1.35e-9 * std::pow(T_K, -1.27) * exp_or_zero(-43000.0 / T_K);
 
   c.delE_22 = delE_22;
   return c;
@@ -385,11 +404,15 @@ inline double lte_blend_noguard(double k_v0, double k_LTE, double crit_ratio) {
 //                          when want(index) holds; a read of an index the model
 //                          does not keep returns NaN, so a law that depended on one
 //                          would show in the result instead of passing silently.
+//                          Its row loops can run over a list of the kept rows
+//                          (kept_rows) instead of the whole table, in the same order.
 // ---------------------------------------------------------------------------
 template <int N_react>
 struct DirectRates {
   std::array<double, 2 * N_react>& k;
   static constexpr bool want(int) { return true; }
+  static constexpr const int* kept_rows() { return nullptr; }  // every row
+  static constexpr int n_kept_rows() { return 0; }
   double& operator[](int i) { return k[i]; }
 };
 
@@ -398,13 +421,48 @@ struct MappedRates {
   const int*
       map;  // full index (2 * full N_react entries) -> compact index or -1
   double unkept = 0.0;
+  // Optional ascending list of the rows of the full table's standard block whose
+  // reverse is kept, so the row loops visit those only.  nullptr: visit every row.
+  const int* rows = nullptr;
+  int n_rows = 0;
   bool want(int i) const { return map[i] >= 0; }
+  const int* kept_rows() const { return rows; }
+  int n_kept_rows() const { return n_rows; }
   double& operator[](int i) {
     if (map[i] >= 0) return k[map[i]];
     unkept = std::numeric_limits<double>::quiet_NaN();
     return unkept;
   }
 };
+
+// Escape-weight of the internal radiation field, e1 = 1 - exp(-tau), with
+// its second-order expansion below tau = 1e-3 (the expression of the photon
+// reverses in compute_reverse_loop_into and of esc_fact in the grain balance).
+inline double field_dilution(double tau_cnt) {
+  return (tau_cnt <= 1.0e-3) ? tau_cnt - 0.5 * tau_cnt * tau_cnt
+                             : 1.0 - std::exp(-tau_cnt);
+}
+
+// ---------------------------------------------------------------------------
+// ln_cmass<N_react>(i, Cm) — std::log(Cm) of the detailed-balance mass factor of
+// reaction slot i.  The value is kept per thread and slot together with the Cm it
+// was taken from, and taken anew when the slot's Cm differs (another table with
+// the same N_react), so it is always exactly std::log(Cm).
+// ---------------------------------------------------------------------------
+template <int N_react>
+inline double ln_cmass(int i, double Cm) {
+  thread_local std::array<double, N_react> key = [] {
+    std::array<double, N_react> a;
+    a.fill(std::numeric_limits<double>::quiet_NaN());
+    return a;
+  }();
+  thread_local std::array<double, N_react> val;
+  if (!(key[i] == Cm)) {
+    key[i] = Cm;
+    val[i] = std::log(Cm);
+  }
+  return val[i];
+}
 
 // ---------------------------------------------------------------------------
 // compute_reverse_loop — main reverse-rate loop via detailed balance.
@@ -422,9 +480,9 @@ struct MappedRates {
 // ---------------------------------------------------------------------------
 //
 // compute_reverse_loop_into (k_rxn a DirectRates / MappedRates sink) skips a reaction
-// whose reverse the sink does not keep; compute_reverse_loop is the full loop on an
-// array.
-template <RateForm Form, int N_sp, int N_react, class K>
+// whose reverse the sink does not keep and rows evaluated as pairs by the caller.
+// compute_reverse_loop is the full loop on an array.
+template <RateForm Form, int N_sp, int N_react, int... PairedRows, class K>
 inline void compute_reverse_loop_into(K& k_rxn, double T_K, double tau_cnt,
                                       int n_loop,
                                       const ReactionTable<N_sp, N_react>& tbl,
@@ -440,18 +498,37 @@ inline void compute_reverse_loop_into(K& k_rxn, double T_K, double tau_cnt,
   std::array<double, N_sp + 3> lnpf;
   lnpf.fill(std::numeric_limits<double>::quiet_NaN());
   auto ln_pf = [&](int i) {
-    if (std::isnan(lnpf[i])) lnpf[i] = std::log(pf[i]);
+    if (arche::is_nan(lnpf[i])) lnpf[i] = std::log(pf[i]);
     return lnpf[i];
   };
   // k exp(lnK) = exp(ln k + lnK); the product form where it cannot overflow first.
+  // k = 0: the reverse is set to 0 after the loop body whatever this returns.
   auto k_exp = [](double k, double lnK) {
-    return (k > 0.0 && lnK < 700.0) ? k * std::exp(lnK)
-                                    : std::exp(std::log(k) + lnK);
+    if (k == 0.0) return 0.0;
+    return (k > 0.0 && lnK < 700.0) ? k * exp_or_zero(lnK)
+                                    : exp_or_zero(std::log(k) + lnK);
   };
 
-  for (int ire = 0; ire < n_loop; ++ire) {
+  // The escape weight of the photon reverses and its log, the same for all of them.
+  // It is proportional to tau_cnt in thin gas and is not cut off at a small depth: a
+  // cut makes the photoionization rates jump there, and at T ~ 7000 K the step control
+  // cannot pass the jump.
+  double esc_fact = 0.0, ln_esc_fact = 0.0;
+  if (tau_cnt > 0.0) {
+    esc_fact = (tau_cnt <= 1.0e-3) ? tau_cnt - 0.5 * tau_cnt * tau_cnt
+                                   : 1.0 - exp_or_zero(-tau_cnt);
+    ln_esc_fact = std::log(esc_fact);
+  }
+
+  // A sink with a list of kept rows (ascending) is visited at those only.
+  const int* const kept = k_rxn.kept_rows();
+  const int n_iter = kept ? k_rxn.n_kept_rows() : n_loop;
+  for (int it = 0; it < n_iter; ++it) {
+    const int ire = kept ? kept[it] : it;
+    if (ire >= n_loop) break;
     int num = tbl.reactions[ire].num;
     if (num < 1 || num > N_react) continue;
+    if (((num == PairedRows) || ...)) continue;
     if (!k_rxn.want(num - 1 + N_react)) continue;
     int r1 = tbl.reactions[ire].reactants[0],
         r2 = tbl.reactions[ire].reactants[1],
@@ -464,7 +541,7 @@ inline void compute_reverse_loop_into(K& k_rxn, double T_K, double tau_cnt,
     double dE = tbl.reactions[ire].delE;
 
     double lnC1 = 1.5 * (nr - np) * lnC1_base;
-    double lnCm = std::log(Cm);
+    double lnCm = ln_cmass<N_react>(ire, Cm);
     double lnCpf =
         ln_pf(r1) + ln_pf(r2) + ln_pf(r3) - ln_pf(p1) - ln_pf(p2) - ln_pf(p3);
 
@@ -478,18 +555,15 @@ inline void compute_reverse_loop_into(K& k_rxn, double T_K, double tau_cnt,
 
     int n = num - 1;
     if (p3 == ReactionTable<N_sp, N_react>::IDX_PHOTON) {
-      if (tau_cnt <= 1.0e-10) {
+      if (tau_cnt <= 0.0) {
         k_rxn[n + N_react] = 0.0;
       } else {
-        double esc_fact = (tau_cnt <= 1.0e-3)
-                              ? tau_cnt - 0.5 * tau_cnt * tau_cnt
-                              : 1.0 - std::exp(-tau_cnt);
         if constexpr (Form == RateForm::MetalGrain) {
-          lnKeqb_val += std::log(esc_fact);
+          lnKeqb_val += ln_esc_fact;
           lnKeqb[n] = lnKeqb_val;
           k_rxn[n + N_react] = k_exp(k_rxn[n], lnKeqb_val);
         } else {
-          double lnKeqb_esc = lnKeqb_val + std::log(esc_fact);
+          double lnKeqb_esc = lnKeqb_val + ln_esc_fact;
           k_rxn[n + N_react] =
               (k_rxn[n] > 0.0) ? k_exp(k_rxn[n], lnKeqb_esc) : 0.0;
         }

@@ -26,10 +26,10 @@ record of one measurement rather than a procedure to reproduce:
 
 | Item | Value |
 |---|---|
-| Code | ARCHE 2.0.1 |
-| Compiler | Intel oneAPI icpx/icx 2025.0, `CMAKE_BUILD_TYPE=Release` (`-march=native -fp-model=precise`) |
-| Runs | 20 collapses (prim and metal, full and minimal), one at a time, once each |
-| Machine | not recorded |
+| Code | ARCHE 2.1.0 before its last two speed-ups, "Temperature root in the Saha regime" and "Cost of the gas continuum opacity" in the [release notes](release_notes.md) |
+| Compiler | GCC 13.3, `CMAKE_BUILD_TYPE=Release` (`-march=native`) |
+| Runs | 20 collapses (prim and metal, full and minimal), one at a time, once each, each bound to one performance core |
+| Machine | Intel Core i9-13900 (performance core up to 5.6 GHz), Ubuntu 24.04 |
 
 Timings depend on the machine and the load; compare ratios between networks
 measured in the same session, not absolute times across machines.
@@ -128,12 +128,11 @@ full network and the hatched bar the minimal network — so the cost saved by th
 compact network is read off directly.
 
 The cumulative value integrates the local estimate over the full benchmark
-density range, up to the `n_H = 10²³ cm⁻³` ceiling.  It is 4.1–5.6 for the full
-network and 0.51–0.86 for the minimal network.  The local estimate (bottom panel
-above) is largest at `n_H ~ 10⁸–10¹¹ cm⁻³` and near `10¹⁴ cm⁻³`; integrating
-only up to `n_H = 10²⁰ cm⁻³` gives 5.5–14.7 (full) and 0.82–1.5 (minimal).  A
-value below 1 means that the minimal network's longer `t_chem` more than offsets
-its per-step cost relative to prim.  The number is a property of the chosen
+density range, up to `n_H = 10²¹ cm⁻³`, where the collapse runs stop by default.
+It is 2.7–6.3 for the full network and 0.94–1.4 for the minimal network.  The
+local estimate (bottom panel above) is largest at `n_H ~ 10⁸–10¹¹ cm⁻³` and at
+`10¹⁴–10¹⁵ cm⁻³`.  A value below 1 means that the minimal network's longer
+`t_chem` more than offsets its per-step cost relative to prim.  The number is a property of the chosen
 density range as much as of the network, and should be read together with the
 `nH-T` trajectories above.
 
@@ -153,13 +152,42 @@ primordial (`prim_collapse`, 23 species, vs `arche_collapse_prim_minimal`,
   noisier — a single contended segment can shift it by an order of magnitude,
   occasionally even making the smaller network appear slower.
 - `×N` above each pair is the full/minimal speed-up.  The minimal network is
-  ≈2.3× faster for primordial (43 µs vs 18.6 µs) and ≈3.7–4.3× faster for
-  metal-grain (427–473 µs vs 104–121 µs).  Both per-step times depend only
-  weakly on metallicity: the full one is 427 µs at Z = 0 and 473 µs at Z = 3,
-  the minimal one 104–121 µs.
+  ≈1.6× faster for primordial (64 µs vs 39 µs) and ≈2.6–3.4× faster for
+  metal-grain (237–307 µs vs 89–120 µs).  Both per-step times depend only
+  weakly on metallicity: the full one is 237 µs at Z = 0 and 282–307 µs for
+  Z ≥ 10⁻⁶, the minimal one 89–120 µs.
 - The speed-up is below the naive species-count ratio (e.g. `(95/44)³`): the
   implicit solve is only one part of `chem_full_step`, and the per-call fixed
   costs (rate evaluation, cooling, table lookups) are shared.
+
+### Kept temperature fits and the minimal metal network's own rows
+
+Three changes shorten a call without changing its result:
+
+- The temperature fits of the H₂ line cooling, of the HD line cooling (which also
+  depends on n_H) and of the gas continuum are kept per thread and are not evaluated
+  again for the same input (`cooling/cooling_memo.cc`).
+- The minimal metal network's reverse-rate loops run over the 68 rows it keeps, not
+  the 635 standard rows of the full table.
+- Work arrays that are always written before they are read (the Newton matrix and the
+  rate cache of a step's result) are not zeroed first (`solve/integrator.h`).
+
+| Binary | before [µs] | after [µs] | after / before |
+|---|---:|---:|---:|
+| `prim_collapse` | 86 | 82 | 0.94–0.95 |
+| `arche_collapse_prim_minimal` | 55 | 51 | 0.93 |
+| `arche_collapse_metal_minimal`, Z = 1e-3 | 157 | 146 | 0.93–0.97 |
+| `metal_collapse`, Z = 1e-3, to n_H = 10⁶ (10¹⁰) cm⁻³ | 391 | 390 | 0.97–1.00 |
+
+- Mean wall time per `chem_full_step` (`PRIM_BENCH` / `METAL_BENCH`) over a collapse
+  from n_H = 0.1 cm⁻³ with ζ₀ = 0 and default settings. The outputs are identical, so
+  the steps correspond: each step counts with its smallest time of four runs.
+- The ratio is the range of two sessions, the times are those of the second. In the
+  first, `metal_collapse` ran to 10¹⁰ cm⁻³. The sessions differ by up to 4 %, so the
+  change of the full metal network is not resolved.
+- Before: 2.1.0 without the three changes; after: 2.1.0. Intel oneAPI icpx 2025.0,
+  `CMAKE_BUILD_TYPE=Release` (`-march=native -fp-model=precise`), Core i5-12600KF,
+  WSL2; the four binaries ran at the same time, each on its own core.
 
 ---
 

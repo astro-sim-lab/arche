@@ -283,7 +283,8 @@ constexpr double mrn_ind1 = 3.5;      // n(a) ∝ a^-ind1 for a<a_mid
 constexpr double mrn_ind2 = 5.5;      // n(a) ∝ a^-ind2 for a>a_mid
 constexpr int mrn_nint1 = 15;         // quadrature bins (small-grain segment)
 constexpr int mrn_nint2 = 5;          // quadrature bins (large-grain segment)
-constexpr double mrn_norm_zsun = 5.333e-3;  // dust mass fraction per Z_sun
+// grain volume per unit gas mass at Z_sun [cm^3 g^-1]
+constexpr double mrn_norm_zsun = 5.333e-3;
 
 // Default initial gas-phase fractions (metal run)
 constexpr double c_gas_frac_default = 0.28;

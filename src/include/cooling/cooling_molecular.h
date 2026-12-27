@@ -17,7 +17,10 @@
 #include <cstddef>
 #include <utility>
 
+#include "core/finite.h"  // arche::is_finite, is_nan, is_inf (finite-math-only safe)
+#include "cooling/fs_collision_coef.h"  // FsCollisionCoef tables
 #include "core/exact_memo.h"
+#include "core/exp_range.h"
 #include "core/state.h"
 
 namespace arche {
@@ -64,7 +67,8 @@ namespace mol_detail {
 
 // ── helpers ────────────────────────────────────────────────────────────────
 
-// 1-D linear interpolation; clamped at endpoints
+// 1-D linear interpolation; outside the table, extrapolated linearly from the
+// two end points
 inline double linear_interp(const double* xa, const double* ya, int m,
                             double x) {
   int ms = m - 1;
@@ -81,7 +85,8 @@ inline double linear_interp(const double* xa, const double* ya, int m,
   return (1.0 - t) * ya[ms - 1] + t * ya[ms];
 }
 
-// 2-D bilinear interpolation.
+// 2-D bilinear interpolation; outside the table, extrapolated linearly from
+// the two end points along each axis.
 // ya is stored row-major as ya[iT * n + iN] (row=T, col=N).
 inline double bilinear_interp(const double* x1a, int m, const double* x2a,
                               int n, const double* ya, double x1, double x2) {
@@ -115,6 +120,16 @@ inline double bilinear_interp(const double* x1a, int m, const double* x2a,
          (1.0 - t) * u * y4;
 }
 
+// Fraction of the colliders, (n(H) + n(H2)) / nH = 1 - y_H2 (y_H = 1 - 2 y_H2), of the
+// CO, OH and H2O cooling: the collider density n_c = f_c nH and the per-H prefactor
+// of the returned rate.  It is cut at 0: an input with y_H2 > 1, which holds more
+// hydrogen than nH, would give a negative n_c, a NaN from std::pow(n_c / n_h, alpha)
+// in omukai_rate and a negative prefactor.  Conserving inputs have
+// y_H2 <= 0.5, where the cut does nothing (std::max returns 1 - y_H2 unchanged).
+inline double collider_fraction(double y_H2) {
+  return std::max(0.0, 1.0 - y_H2);
+}
+
 // Omukai-style cooling rate formula (shared by CO, OH, H2O)
 inline double omukai_rate(double n_c, double aL0, double aLLTE, double lnh,
                           double alpha) {
@@ -133,11 +148,12 @@ inline double Q_bg(double DT_K, double T_rad) {
   return (x > 1.0e2) ? 0.0 : 1.0 / (std::exp(x) - 1.0);
 }
 
-// Escape probability
-inline double beta_esc(double tau_L, double tau_C) {
-  if (tau_L < 0.0) return std::exp(-tau_C);
-  if (tau_L < 1.0e-5) return std::exp(-tau_C);
-  return std::exp(-tau_C) * (1.0 - std::exp(-tau_L)) / tau_L;
+// Escape probability of a line of optical depth tau_L through a continuum of depth
+// tau_C, given as e_C = exp(-tau_C) (the lines of one solve share it).
+inline double beta_esc(double tau_L, double e_C) {
+  if (tau_L < 0.0) return e_C;
+  if (tau_L < 1.0e-5) return e_C;
+  return e_C * (1.0 - exp_or_zero(-tau_L)) / tau_L;
 }
 
 // ── NR escape-probability solver ─────────────────────────────────────────
@@ -194,26 +210,19 @@ double solve_esc_prob(const PopFn& pop_fn, double esc[N_line]) {
     for (int i = 0; i < N_line; ++i)
       if (std::abs(A[i][i]) > 1.0e-50) desc[i] /= A[i][i];
 
-    // Step-size limiting.  A component whose full Newton step would reach zero or
-    // below takes beta, the escape probability the current populations give (>= 0),
-    // as pop_fn returns it: esc - func rounds to zero where beta is below the rounding
-    // level of esc.  In the optically thick limit beta ~ 0 and it lands on the root,
-    // instead of moving 40% per iteration toward it; the others share one damping
-    // factor, which keeps a component moving down above 60% of its value.  A
-    // component moving up is not limited (limiting it can trap a vanishing esc below
-    // its root).
-    bool to_beta[N_line];
-    double fact = 1.0;
-    if (itr > 20 && err_max > 1.0) fact = 1.0e-2;
+    // Update.  A component whose full Newton step would reach zero or below takes
+    // beta, the escape probability the current populations give (>= 0), as pop_fn
+    // returns it: esc - func rounds to zero where beta is below the rounding level of
+    // esc.  The others take the full Newton step.  It is not damped: an optically
+    // thick line (root esc ~ 1e-11) solved from the optically thin start esc = 1
+    // reaches its root in a few iterations, where a step limited to 40% of esc per
+    // iteration took hundreds.
     for (int i = 0; i < N_line; ++i) {
-      to_beta[i] = !(esc[i] + desc[i] > 0.0);
-      if (!to_beta[i] && esc[i] != 0.0 && desc[i] < 0.0)
-        fact = std::min(fact, 0.4 * std::abs(esc[i] / desc[i]));
+      const bool to_beta = !(esc[i] + desc[i] > 0.0);
+      esc[i] = to_beta ? std::max(beta[i], 0.0) : esc[i] + desc[i];
     }
     for (int i = 0; i < N_line; ++i)
-      esc[i] = to_beta[i] ? std::max(beta[i], 0.0) : esc[i] + fact * desc[i];
-    for (int i = 0; i < N_line; ++i)
-      if (!std::isfinite(esc[i])) esc[i] = esc_min[i];
+      if (!arche::is_finite(esc[i])) esc[i] = esc_min[i];
 
     // Absolute stop: where the root is esc ~ 0 (an optically thick line) the relative
     // correction of a vanishing esc need not fall below the relative threshold.
@@ -275,10 +284,13 @@ double memo_esc_solve(const std::array<double, N_arg>& args, double esc[N_line],
 }  // namespace mol_detail
 
 // ---------------------------------------------------------------------------
-// co_cool — CO cooling per unit volume / (nH / ((1+4yHe)*mp))
+// co_cool — CO cooling per unit volume / (nH / m_H)
 //           = Ld_CO * y_CO [erg g^-1 s^-1]  (app layer does the × y_CO)
 // Returns Ld_CO [erg cm^3 s^-1 per CO molecule].
-// CO rotational/vibrational cooling (Omukai et al. 2010 Table 3).
+// CO rotational/vibrational cooling (Omukai et al. 2010 Table 2).  The 3 K and
+// 6 K rows are not in that table; they are computed in the same way
+// (statistical-equilibrium level populations with LAMDA data, fitted to the
+// form of Neufeld & Kaufman 1993).
 // ---------------------------------------------------------------------------
 inline double co_cool_eval(double nH, double T_K, double y_H2, double Nc_CO,
                            double tau_cnt) {
@@ -287,7 +299,7 @@ inline double co_cool_eval(double nH, double T_K, double y_H2, double Nc_CO,
   static constexpr double lTa[13] = {0.477, 0.778, 1.000, 1.301, 1.477,
                                      1.699, 1.903, 2.000, 2.477, 2.778,
                                      3.000, 3.176, 3.301};
-  // N axis (log10 cm/s): 11 points
+  // N~ axis (log10 N~, N~ in cm^-2 (km/s)^-1): 11 points
   static constexpr double lNa[11] = {14.0, 14.5, 15.0, 15.5, 16.0, 16.5,
                                      17.0, 17.5, 18.0, 18.5, 19.0};
   // aL0 (1-D in T only)
@@ -344,9 +356,13 @@ inline double co_cool_eval(double nH, double T_K, double y_H2, double Nc_CO,
       0.364, 0.372, 0.322, 0.322, 0.320, 0.316, 0.307, 0.292, 0.276, 0.272,
       0.289, 0.310, 0.313};
 
-  double n_c = (1.0 - y_H2) * nH;
+  const double f_c = mol_detail::collider_fraction(y_H2);
+  double n_c = f_c * nH;
   double lT = std::log10(T_K);
   double cs = 1.0e-5 * std::sqrt(2.0 * k_B * T_K / (28.0 * m_p));
+  // O10 (App. B) tabulate against N~ = N / v_D [cm^-2 (km/s)^-1], with N the
+  // one-sided column of their sec. 2.2.1: from the centre over the velocity
+  // range within the line width.  Nc_CO is that column.
   double Nc = Nc_CO + 1.0e-10;
   double lN = std::log10(Nc / cs);
 
@@ -356,7 +372,7 @@ inline double co_cool_eval(double nH, double T_K, double y_H2, double Nc_CO,
   double alpha = mol_detail::bilinear_interp(lTa, 13, lNa, 11, alphaa, lT, lN);
 
   double L = mol_detail::omukai_rate(n_c, aL0, aLLTE, lnh, alpha);
-  return (1.0 - y_H2) * L * std::exp(-tau_cnt);
+  return f_c * L * exp_or_zero(-tau_cnt);
 }
 
 // ---------------------------------------------------------------------------
@@ -392,9 +408,11 @@ inline double oh_cool_eval(double nH, double T_K, double y_H2, double Nc_OH,
       0.434, 0.434, 0.434, 0.432, 0.424, 0.443, 0.370, 0.363, 0.369};
 
   double T = std::max(T_K, 10.0);
-  double n_c = (1.0 - y_H2) * nH;
+  const double f_c = mol_detail::collider_fraction(y_H2);
+  double n_c = f_c * nH;
   double lT = std::log10(T);
   double cs = 1.0e-5 * std::sqrt(2.0 * k_B * T / (17.0 * m_p));
+  // One-sided column (as for CO).
   double Nc = Nc_OH + 1.0e-10;
   double lN = std::log10(Nc / cs);
 
@@ -404,7 +422,7 @@ inline double oh_cool_eval(double nH, double T_K, double y_H2, double Nc_OH,
   double alpha = mol_detail::bilinear_interp(lTa, 6, lNa, 9, alphaa, lT, lN);
 
   double L = mol_detail::omukai_rate(n_c, aL0, aLLTE, lnh, alpha);
-  return (1.0 - y_H2) * L * std::exp(-tau_cnt);
+  return f_c * L * exp_or_zero(-tau_cnt);
 }
 
 // ---------------------------------------------------------------------------
@@ -482,9 +500,11 @@ inline double h2o_cool_eval(double nH, double T_K, double y_H2, double Nc_H2O,
       0.52, 0.53, 0.44, 0.44, 0.43, 0.41, 0.42, 0.43, 0.44, 0.46, 0.48, 0.50};
 
   double T = std::max(T_K, 10.0);
-  double n_c = (1.0 - y_H2) * nH;
+  const double f_c = mol_detail::collider_fraction(y_H2);
+  double n_c = f_c * nH;
   double lT = std::log10(T);
   double cs = 1.0e-5 * std::sqrt(2.0 * k_B * T / (18.0 * m_p));
+  // One-sided column (as for CO).
   double Nc = Nc_H2O + 1.0e-10;
 
   double L;
@@ -516,7 +536,7 @@ inline double h2o_cool_eval(double nH, double T_K, double y_H2, double Nc_H2O,
     double Lp = mol_detail::omukai_rate(n_c, aL0p, aLLTEp, lnhp, alphap);
     L = 1.148 * (0.75 * Lo + 0.25 * Lp);
   }
-  return (1.0 - y_H2) * L * std::exp(-tau_cnt);
+  return f_c * L * exp_or_zero(-tau_cnt);
 }
 
 // ---------------------------------------------------------------------------
@@ -524,6 +544,19 @@ inline double h2o_cool_eval(double nH, double T_K, double y_H2, double Nc_H2O,
 //
 // Each returns Ld_XX [erg s^-1 per XX atom] computed self-consistently
 // with the escape probability.  esc[] is updated in-place (warm start).
+//
+// Line optical depth (Omukai 2000, eq. 13 with eta_T = 1, their l_sh / 2 being
+// the one-sided length here):
+//   tau = (A / 8 pi) (c / nu)^3 Nc (f_l g_u / g_l - f_u) / v_th,
+// with v_th = (2 k_B T / m)^(1/2) and f_l, f_u the level fractions.  Nc
+// [cm^-2] is the one-sided column, from the centre to the edge of the
+// shielding length l_sh (the collapse applications use
+// l_sh = min(lambda_J / 2, 3 v_th t_eff)).  Where l_sh = 3 v_th t_eff =
+// v_th / (dv/dr), dv/dr = 1 / (3 t_eff), this tau is the Sobolev depth
+// (A / 8 pi) (c / nu)^3 n_X (f_l g_u / g_l - f_u) / (dv/dr),
+// n_X = Nc / l_sh, for which beta = (1 - e^-tau) / tau is exact in the
+// Sobolev (large velocity gradient) limit of a homologous (v proportional to
+// r) flow, where the velocity gradient is dv/dr in every direction.
 //
 // Context shared by all pop functions:
 //   nH, T_K, y_e (e-), y_a (H), y_m (H2), tau_cnt, Nc, T_rad
@@ -551,6 +584,8 @@ inline double cii_cool_fs_solve(double nH, double T_K, double y_e, double y_a,
   double C_10 = nH * (y_e * gam_e + y_a * gam_H + y_m * gam_H2);
   double C_01 = (g1 / g0) * C_10 * std::exp(-DT_10 / T_K);
 
+  const double e_C = exp_or_zero(-tau_cnt);  // the continuum term of beta_esc
+  const double lam3_10 = std::pow(3.0e10 / (DE_10 / h_Pl), 3);  // (c / nu)^3 [cm^3]
   auto pop_fn = [&](const double* e, double* beta, double& Ld_out) {
     double esc_10 = e[0];
     double R_01 = (g1 / g0) * A_10 * esc_10 * Q_10 + C_01;
@@ -561,16 +596,15 @@ inline double cii_cool_fs_solve(double nH, double T_K, double y_e, double y_a,
     double f_1 = R_sum > 0.0 ? R_01 / R_sum : 0.0;
     double f_0 = R_sum > 0.0 ? R_10 / R_sum : 1.0;
 
-    double nu = DE_10 / h_Pl;
     double v_th = std::sqrt(2.0 * k_B * T_K / (12.0 * m_p));
     double Nc_1 = Nc * f_1, Nc_0 = Nc * f_0;
-    double tau_10 = (A_10 / (8.0 * pi)) * std::pow(3.0e10 / nu, 3) *
+    double tau_10 = (A_10 / (8.0 * pi)) * lam3_10 *
                     std::max(0.0, Nc_0 * g1 / g0 - Nc_1) / v_th;
 
     double num = g1 * f_0 / (g0 * f_1) - 1.0;
     double S_10 =
-        (!std::isfinite(num) || std::abs(num) < 1.0e-100) ? 1.0e50 : 1.0 / num;
-    beta[0] = mol_detail::beta_esc(tau_10, tau_cnt);
+        (!arche::is_finite(num) || std::abs(num) < 1.0e-100) ? 1.0e50 : 1.0 / num;
+    beta[0] = mol_detail::beta_esc(tau_10, e_C);
     Ld_out = DE_10 * A_10 * f_1 * esc_10 * (1.0 - Q_10 / S_10) / nH;
   };
   return mol_detail::solve_esc_prob<1>(pop_fn, esc);
@@ -593,6 +627,8 @@ inline double cii_cool_meta_solve(double nH, double T_K, double y_e,
   double gam_e = 2.3e-8 / std::sqrt(T_K * 1.0e-4);
   double C_10 = nH * y_e * gam_e;
   double C_01 = (g1 / g0) * C_10 * std::exp(-DT_10 / T_K);
+  const double e_C = exp_or_zero(-tau_cnt);  // the continuum term of beta_esc
+  const double lam3_10 = std::pow(3.0e10 / (DE_10 / h_Pl), 3);  // (c / nu)^3 [cm^3]
   auto pop_fn = [&](const double* e, double* beta, double& Ld_out) {
     double esc_10 = e[0];
     double R_01 = (g1 / g0) * A_10 * esc_10 * Q_10 + C_01;
@@ -602,24 +638,26 @@ inline double cii_cool_meta_solve(double nH, double T_K, double y_e,
     const double R_sum = R_10 + R_01;
     double f_1 = R_sum > 0.0 ? R_01 / R_sum : 0.0;
     double f_0 = R_sum > 0.0 ? R_10 / R_sum : 1.0;
-    double nu = DE_10 / h_Pl;
     double v_th = std::sqrt(2.0 * k_B * T_K / (12.0 * m_p));
     double Nc_1 = Nc * f_1, Nc_0 = Nc * f_0;
-    double tau_10 = (A_10 / (8.0 * pi)) * std::pow(3.0e10 / nu, 3) *
+    double tau_10 = (A_10 / (8.0 * pi)) * lam3_10 *
                     std::max(0.0, Nc_0 * g1 / g0 - Nc_1) / v_th;
     double num = g1 * f_0 / (g0 * f_1) - 1.0;
     double S_10 =
-        (!std::isfinite(num) || std::abs(num) < 1.0e-100) ? 1.0e50 : 1.0 / num;
-    beta[0] = mol_detail::beta_esc(tau_10, tau_cnt);
+        (!arche::is_finite(num) || std::abs(num) < 1.0e-100) ? 1.0e50 : 1.0 / num;
+    beta[0] = mol_detail::beta_esc(tau_10, e_C);
     Ld_out = DE_10 * A_10 * f_1 * esc_10 * (1.0 - Q_10 / S_10) / nH;
   };
   return mol_detail::solve_esc_prob<1>(pop_fn, esc);
 }
 
-// CI fine-structure (3-level)
+// CI fine-structure (3-level).  y_He and fc select the collision coefficients
+// (cooling/fs_collision_coef.h); the defaults reproduce the expressions used
+// before they existed bit for bit.
 inline double ci_cool_fs_solve(double nH, double T_K, double y_e, double y_a,
                                double y_m, double tau_cnt, double Nc,
-                               double T_rad, double esc[3]) {
+                               double T_rad, double esc[3], double y_He = 0.0,
+                               const FsCollisionCoef& fc = FsCollisionCoef{}) {
   constexpr double k_B = phys::k_B, h_Pl = phys::h_P, pi = phys::pi;
   constexpr double m_p = phys::m_p;
   constexpr double g0 = 1.0, g1 = 3.0, g2 = 5.0;
@@ -634,39 +672,72 @@ inline double ci_cool_fs_solve(double nH, double T_K, double y_e, double y_a,
          Q_21 = mol_detail::Q_bg(DT_21, T_rad);
   double DE_10 = DT_10 * k_B, DE_20 = DT_20 * k_B, DE_21 = DT_21 * k_B;
 
-  // Abrahamsson et al. 2007 collisional rates.  The powers of T are products of
-  // q = T^(-1/4), r = T^(-1/3) and 1/T.
-  const double t1 = 1.0 / T_K, t2 = t1 * t1;
-  const double q = std::pow(T_K, -0.25), q2 = q * q, q3 = q2 * q;
-  const double r = std::pow(T_K, -1.0 / 3.0), r2 = r * r;
-  double lnCH_01 = 3.6593 + 56.6023 * q - 802.9765 * q2 + 5025.1882 * q3 -
-                   17874.4255 * t1 + 38343.6655 * (q * t1) -
-                   49249.4895 * (q2 * t1) + 34789.3941 * (q3 * t1) -
-                   10390.9809 * t2;
-  double lnCH_02 = 10.8377 - 173.4153 * r + 2024.0272 * r2 - 13391.6549 * t1 +
-                   52198.5522 * (r * t1) - 124518.3586 * (r2 * t1) +
-                   178182.5823 * t2 - 140970.6106 * (r * t2) +
-                   47504.5861 * (r2 * t2);
-  double lnCH_12 = 15.8996 - 201.3030 * q + 1533.6164 * q2 - 6491.0083 * q3 +
-                   15921.9239 * t1 - 22691.1632 * (q * t1) +
-                   17334.7529 * (q2 * t1) - 5517.9360 * (q3 * t1);
-  const double u = 4.0 / T_K, u2 = u * u, u4 = u2 * u2;
+  // Non-default collision coefficients (de-excitation).
+  const bool h2_q = fc.h2 == FsH2Coef::Quantum;
+  const bool e_q = fc.electron == FsElectronCoef::Quantum;
+  const bool he_on = fc.he == FsHe::On;
+  const FsRates kH2 = h2_q ? ci_h2_quantum(T_K) : FsRates{};
+  const FsRates kE = e_q ? ci_e_quantum(T_K) : FsRates{};
+  const FsRates kHe = he_on ? ci_he(T_K) : FsRates{};
 
-  double gam01_H = 1.0e-11 * std::exp(lnCH_01);
-  double gam02_H = 1.0e-11 * std::exp(lnCH_02) * std::exp(-(u4 * u4));
-  double gam12_H = 1.0e-11 * std::exp(lnCH_12);
-  double gam10_H = (g0 / g1) * gam01_H * std::exp(DT_10 / T_K);
-  double gam20_H = (g0 / g2) * gam02_H * std::exp(DT_20 / T_K);
-  double gam21_H = (g1 / g2) * gam12_H * std::exp(DT_21 / T_K);
+  double gam10_H, gam20_H, gam21_H;
+  if (fc.ci_h == CiHCoef::Abrahamsson2007) {
+    // Abrahamsson et al. 2007 collisional rates.  The powers of T are products of
+    // q = T^(-1/4), r = T^(-1/3) and 1/T.
+    const double t1 = 1.0 / T_K, t2 = t1 * t1;
+    const double q = std::pow(T_K, -0.25), q2 = q * q, q3 = q2 * q;
+    const double r = std::pow(T_K, -1.0 / 3.0), r2 = r * r;
+    double lnCH_01 = 3.6593 + 56.6023 * q - 802.9765 * q2 + 5025.1882 * q3 -
+                     17874.4255 * t1 + 38343.6655 * (q * t1) -
+                     49249.4895 * (q2 * t1) + 34789.3941 * (q3 * t1) -
+                     10390.9809 * t2;
+    double lnCH_02 = 10.8377 - 173.4153 * r + 2024.0272 * r2 - 13391.6549 * t1 +
+                     52198.5522 * (r * t1) - 124518.3586 * (r2 * t1) +
+                     178182.5823 * t2 - 140970.6106 * (r * t2) +
+                     47504.5861 * (r2 * t2);
+    double lnCH_12 = 15.8996 - 201.3030 * q + 1533.6164 * q2 - 6491.0083 * q3 +
+                     15921.9239 * t1 - 22691.1632 * (q * t1) +
+                     17334.7529 * (q2 * t1) - 5517.9360 * (q3 * t1);
+    const double u = 4.0 / T_K, u2 = u * u, u4 = u2 * u2;
 
-  double g10_e = 3.0e-9, g20_e = 5.0e-9, g21_e = 1.5e-8;
-  double C_10 = nH * (y_e * g10_e + y_a * gam10_H + y_m * 0.05 * gam10_H);
-  double C_20 = nH * (y_e * g20_e + y_a * gam20_H + y_m * 0.5 * gam20_H);
-  double C_21 = nH * (y_e * g21_e + y_a * gam21_H + y_m * 0.5 * gam21_H);
+    double gam01_H = 1.0e-11 * std::exp(lnCH_01);
+    double gam02_H = 1.0e-11 * std::exp(lnCH_02) * std::exp(-(u4 * u4));
+    double gam12_H = 1.0e-11 * std::exp(lnCH_12);
+    gam10_H = (g0 / g1) * gam01_H * std::exp(DT_10 / T_K);
+    gam20_H = (g0 / g2) * gam02_H * std::exp(DT_20 / T_K);
+    gam21_H = (g1 / g2) * gam12_H * std::exp(DT_21 / T_K);
+  } else {
+    const FsRates kH_tab = ci_h_yan2023(T_K);
+    gam10_H = kH_tab.k10;
+    gam20_H = kH_tab.k20;
+    gam21_H = kH_tab.k21;
+  }
+
+  double g10_e = e_q ? kE.k10 : 3.0e-9, g20_e = e_q ? kE.k20 : 5.0e-9,
+         g21_e = e_q ? kE.k21 : 1.5e-8;
+  // Keep the rule branch as written, y_m * f * gam with f = 0.5 or 0.05
+  // evaluated left to right: another association or a shared factor changes
+  // the default by rounding (it must stay bit-identical).
+  double C_10 = h2_q ? nH * (y_e * g10_e + y_a * gam10_H + y_m * kH2.k10)
+                     : nH * (y_e * g10_e + y_a * gam10_H + y_m * 0.05 * gam10_H);
+  double C_20 = h2_q ? nH * (y_e * g20_e + y_a * gam20_H + y_m * kH2.k20)
+                     : nH * (y_e * g20_e + y_a * gam20_H + y_m * 0.5 * gam20_H);
+  double C_21 = h2_q ? nH * (y_e * g21_e + y_a * gam21_H + y_m * kH2.k21)
+                     : nH * (y_e * g21_e + y_a * gam21_H + y_m * 0.5 * gam21_H);
+  if (he_on) {
+    C_10 += nH * y_He * kHe.k10;
+    C_20 += nH * y_He * kHe.k20;
+    C_21 += nH * y_He * kHe.k21;
+  }
   double C_01 = (g1 / g0) * C_10 * std::exp(-DT_10 / T_K);
   double C_02 = (g2 / g0) * C_20 * std::exp(-DT_20 / T_K);
   double C_12 = (g2 / g1) * C_21 * std::exp(-DT_21 / T_K);
 
+  const double e_C = exp_or_zero(-tau_cnt);  // the continuum term of beta_esc
+  // (c / nu)^3 of each line [cm^3], nu = DE / h_P.
+  const double lam3_10 = std::pow(3.0e10 / (DE_10 / h_Pl), 3),
+               lam3_20 = std::pow(3.0e10 / (DE_20 / h_Pl), 3),
+               lam3_21 = std::pow(3.0e10 / (DE_21 / h_Pl), 3);
   auto pop_fn = [&](const double* e, double* beta, double& Ld_out) {
     double esc_10 = e[0], esc_20 = e[1], esc_21 = e[2];
     double R_10 = esc_10 * A_10 * (1.0 + Q_10) + C_10;
@@ -681,26 +752,24 @@ inline double ci_cool_fs_solve(double nH, double T_K, double y_e, double y_a,
     double f_1 = (f_0 * (R_01 - R_21) + R_21) / (R_10 + R_12 + R_21);
     double f_2 = (f_0 * R_02 + f_1 * R_12) / (R_21 + R_20);
     double v_th = std::sqrt(2.0 * k_B * T_K / (12.0 * m_p));
-    auto tau = [&](double A, double DE, double gU, double gL, double fL,
+    auto tau = [&](double A, double lam3, double gU, double gL, double fL,
                    double fU) {
-      double nu = DE / h_Pl;
       double NcL = Nc * fL, NcU = Nc * fU;
-      return (A / (8.0 * pi)) * std::pow(3.0e10 / nu, 3) *
-             std::max(0.0, NcL * gU / gL - NcU) / v_th;
+      return (A / (8.0 * pi)) * lam3 * std::max(0.0, NcL * gU / gL - NcU) / v_th;
     };
     auto S_fn = [](double gU, double gL, double fL, double fU) {
       if (fU == 0.0) return 1.0e50;  // fU→0: source fn → ∞, Q/S → 0
       double n = gU * fL / (gL * fU) - 1.0;
-      return (!std::isfinite(n) || std::abs(n) < 1.0e-100) ? 1.0e50 : 1.0 / n;
+      return (!arche::is_finite(n) || std::abs(n) < 1.0e-100) ? 1.0e50 : 1.0 / n;
     };
-    double tau10 = tau(A_10, DE_10, g1, g0, f_0, f_1);
-    double tau20 = tau(A_20, DE_20, g2, g0, f_0, f_2);
-    double tau21 = tau(A_21, DE_21, g2, g1, f_1, f_2);
+    double tau10 = tau(A_10, lam3_10, g1, g0, f_0, f_1);
+    double tau20 = tau(A_20, lam3_20, g2, g0, f_0, f_2);
+    double tau21 = tau(A_21, lam3_21, g2, g1, f_1, f_2);
     double S10 = S_fn(g1, g0, f_0, f_1), S20 = S_fn(g2, g0, f_0, f_2),
            S21 = S_fn(g2, g1, f_1, f_2);
-    beta[0] = mol_detail::beta_esc(tau10, tau_cnt);
-    beta[1] = mol_detail::beta_esc(tau20, tau_cnt);
-    beta[2] = mol_detail::beta_esc(tau21, tau_cnt);
+    beta[0] = mol_detail::beta_esc(tau10, e_C);
+    beta[1] = mol_detail::beta_esc(tau20, e_C);
+    beta[2] = mol_detail::beta_esc(tau21, e_C);
     Ld_out = (DE_10 * A_10 * f_1 * esc_10 * (1.0 - Q_10 / S10) +
               DE_20 * A_20 * f_2 * esc_20 * (1.0 - Q_20 / S20) +
               DE_21 * A_21 * f_2 * esc_21 * (1.0 - Q_21 / S21)) /
@@ -709,10 +778,11 @@ inline double ci_cool_fs_solve(double nH, double T_K, double y_e, double y_a,
   return mol_detail::solve_esc_prob<3>(pop_fn, esc);
 }
 
-// OI fine-structure (3-level)
+// OI fine-structure (3-level).  y_He and fc as for ci_cool_fs_solve.
 inline double oi_cool_fs_solve(double nH, double T_K, double y_e, double y_a,
                                double y_m, double tau_cnt, double Nc,
-                               double T_rad, double esc[3]) {
+                               double T_rad, double esc[3], double y_He = 0.0,
+                               const FsCollisionCoef& fc = FsCollisionCoef{}) {
   constexpr double k_B = phys::k_B, h_Pl = phys::h_P, pi = phys::pi;
   constexpr double m_p = phys::m_p;
   constexpr double g0 = 5.0, g1 = 3.0, g2 = 1.0;
@@ -727,38 +797,71 @@ inline double oi_cool_fs_solve(double nH, double T_K, double y_e, double y_a,
          Q_21 = mol_detail::Q_bg(DT_21, T_rad);
   double DE_10 = DT_10 * k_B, DE_20 = DT_20 * k_B, DE_21 = DT_21 * k_B;
 
-  // Abrahamsson et al. 2007.  The powers of T are products of v = T^(-3/4),
-  // s = T^(-1/2) and 1/T.
-  const double t1 = 1.0 / T_K, t2 = t1 * t1, t3 = t2 * t1;
-  const double v = std::pow(T_K, -0.75), v2 = v * v, v3 = v2 * v, v4 = v2 * v2;
-  const double v5 = v4 * v, v6 = v3 * v3, v7 = v6 * v;
-  const double s = 1.0 / std::sqrt(T_K);
-  double lnOH_01 = 4.581 - 156.118 * v + 2679.979 * v2 - 78996.962 * v3 +
-                   1308323.468 * v4 - 13011761.861 * v5 + 71010784.971 * v6 -
-                   162826621.855 * v7;
-  double lnOH_02 = 3.297 - 168.382 * v + 1844.099 * v2 - 68362.889 * v3 +
-                   1376864.737 * v4 - 17964610.169 * v5 + 134374927.808 * v6 -
-                   430107587.886 * v7;
-  double lnOH_12 = 3.437 + 17.443 * s - 618.761 * t1 + 3757.156 * (s * t1) -
-                   12736.468 * t2 + 22785.266 * (s * t2) - 22759.228 * t3 +
-                   12668.261 * (s * t3);
-  const double u = 10.0 / T_K, u2 = u * u, u4 = u2 * u2;
+  // Non-default collision coefficients (de-excitation).
+  const bool h2_q = fc.h2 == FsH2Coef::Quantum;
+  const bool e_q = fc.electron == FsElectronCoef::Quantum;
+  const bool he_on = fc.he == FsHe::On;
+  const FsRates kH2 = h2_q ? oi_h2_quantum(T_K) : FsRates{};
+  const FsRates kE = e_q ? oi_e_quantum(T_K) : FsRates{};
+  const FsRates kHe = he_on ? oi_he(T_K) : FsRates{};
 
-  double gam01_H = 1.0e-11 * std::exp(lnOH_01);
-  double gam02_H = 1.0e-11 * std::exp(lnOH_02);
-  double gam12_H = 1.0e-11 * std::exp(lnOH_12) * std::exp(-(u4 * u4));
-  double gam10_H = (g0 / g1) * gam01_H * std::exp(DT_10 / T_K);
-  double gam20_H = (g0 / g2) * gam02_H * std::exp(DT_20 / T_K);
-  double gam21_H = (g1 / g2) * gam12_H * std::exp(DT_21 / T_K);
+  double gam10_H, gam20_H, gam21_H;
+  if (fc.oi_h == OiHCoef::Abrahamsson2007) {
+    // Abrahamsson et al. 2007.  The powers of T are products of v = T^(-3/4),
+    // s = T^(-1/2) and 1/T.
+    const double t1 = 1.0 / T_K, t2 = t1 * t1, t3 = t2 * t1;
+    const double v = std::pow(T_K, -0.75), v2 = v * v, v3 = v2 * v, v4 = v2 * v2;
+    const double v5 = v4 * v, v6 = v3 * v3, v7 = v6 * v;
+    const double s = 1.0 / std::sqrt(T_K);
+    double lnOH_01 = 4.581 - 156.118 * v + 2679.979 * v2 - 78996.962 * v3 +
+                     1308323.468 * v4 - 13011761.861 * v5 + 71010784.971 * v6 -
+                     162826621.855 * v7;
+    double lnOH_02 = 3.297 - 168.382 * v + 1844.099 * v2 - 68362.889 * v3 +
+                     1376864.737 * v4 - 17964610.169 * v5 + 134374927.808 * v6 -
+                     430107587.886 * v7;
+    double lnOH_12 = 3.437 + 17.443 * s - 618.761 * t1 + 3757.156 * (s * t1) -
+                     12736.468 * t2 + 22785.266 * (s * t2) - 22759.228 * t3 +
+                     12668.261 * (s * t3);
+    const double u = 10.0 / T_K, u2 = u * u, u4 = u2 * u2;
 
-  double g10_e = 1.4e-8, g20_e = 1.4e-8, g21_e = 5.0e-9;
-  double C_10 = nH * (y_e * g10_e + y_a * gam10_H + y_m * 0.5 * gam10_H);
-  double C_20 = nH * (y_e * g20_e + y_a * gam20_H + y_m * 0.5 * gam20_H);
-  double C_21 = nH * (y_e * g21_e + y_a * gam21_H + y_m * 0.05 * gam21_H);
+    double gam01_H = 1.0e-11 * std::exp(lnOH_01);
+    double gam02_H = 1.0e-11 * std::exp(lnOH_02);
+    double gam12_H = 1.0e-11 * std::exp(lnOH_12) * std::exp(-(u4 * u4));
+    gam10_H = (g0 / g1) * gam01_H * std::exp(DT_10 / T_K);
+    gam20_H = (g0 / g2) * gam02_H * std::exp(DT_20 / T_K);
+    gam21_H = (g1 / g2) * gam12_H * std::exp(DT_21 / T_K);
+  } else {
+    const FsRates kH_tab = oi_h_table(fc.oi_h, T_K);
+    gam10_H = kH_tab.k10;
+    gam20_H = kH_tab.k20;
+    gam21_H = kH_tab.k21;
+  }
+
+  double g10_e = e_q ? kE.k10 : 1.4e-8, g20_e = e_q ? kE.k20 : 1.4e-8,
+         g21_e = e_q ? kE.k21 : 5.0e-9;
+  // Keep the rule branch as written, y_m * f * gam with f = 0.5 or 0.05
+  // evaluated left to right: another association or a shared factor changes
+  // the default by rounding (it must stay bit-identical).
+  double C_10 = h2_q ? nH * (y_e * g10_e + y_a * gam10_H + y_m * kH2.k10)
+                     : nH * (y_e * g10_e + y_a * gam10_H + y_m * 0.5 * gam10_H);
+  double C_20 = h2_q ? nH * (y_e * g20_e + y_a * gam20_H + y_m * kH2.k20)
+                     : nH * (y_e * g20_e + y_a * gam20_H + y_m * 0.5 * gam20_H);
+  double C_21 = h2_q ? nH * (y_e * g21_e + y_a * gam21_H + y_m * kH2.k21)
+                     : nH * (y_e * g21_e + y_a * gam21_H + y_m * 0.05 * gam21_H);
+  if (he_on) {
+    C_10 += nH * y_He * kHe.k10;
+    C_20 += nH * y_He * kHe.k20;
+    C_21 += nH * y_He * kHe.k21;
+  }
   double C_01 = (g1 / g0) * C_10 * std::exp(-DT_10 / T_K);
   double C_02 = (g2 / g0) * C_20 * std::exp(-DT_20 / T_K);
   double C_12 = (g2 / g1) * C_21 * std::exp(-DT_21 / T_K);
 
+  const double e_C = exp_or_zero(-tau_cnt);  // the continuum term of beta_esc
+  // (c / nu)^3 of each line [cm^3], nu = DE / h_P.
+  const double lam3_10 = std::pow(3.0e10 / (DE_10 / h_Pl), 3),
+               lam3_20 = std::pow(3.0e10 / (DE_20 / h_Pl), 3),
+               lam3_21 = std::pow(3.0e10 / (DE_21 / h_Pl), 3);
   auto pop_fn = [&](const double* e, double* beta, double& Ld_out) {
     double esc_10 = e[0], esc_20 = e[1], esc_21 = e[2];
     double R_10 = esc_10 * A_10 * (1.0 + Q_10) + C_10;
@@ -778,25 +881,24 @@ inline double oi_cool_fs_solve(double nH, double T_K, double y_e, double y_a,
       return;
     }
     double v_th = std::sqrt(2.0 * k_B * T_K / (16.0 * m_p));
-    auto tau = [&](double A, double DE, double gU, double gL, double fL,
+    auto tau = [&](double A, double lam3, double gU, double gL, double fL,
                    double fU) {
-      double nu = DE / h_Pl;
-      return (A / (8.0 * pi)) * std::pow(3.0e10 / nu, 3) *
+      return (A / (8.0 * pi)) * lam3 *
              std::max(0.0, Nc * fL * gU / gL - Nc * fU) / v_th;
     };
     auto S_fn = [](double gU, double gL, double fL, double fU) {
       if (fU == 0.0) return 1.0e50;  // fU→0: source fn → ∞, Q/S → 0
       double n = gU * fL / (gL * fU) - 1.0;
-      return (!std::isfinite(n) || std::abs(n) < 1.0e-100) ? 1.0e50 : 1.0 / n;
+      return (!arche::is_finite(n) || std::abs(n) < 1.0e-100) ? 1.0e50 : 1.0 / n;
     };
-    double tau10 = tau(A_10, DE_10, g1, g0, f_0, f_1);
-    double tau20 = tau(A_20, DE_20, g2, g0, f_0, f_2);
-    double tau21 = tau(A_21, DE_21, g2, g1, f_1, f_2);
+    double tau10 = tau(A_10, lam3_10, g1, g0, f_0, f_1);
+    double tau20 = tau(A_20, lam3_20, g2, g0, f_0, f_2);
+    double tau21 = tau(A_21, lam3_21, g2, g1, f_1, f_2);
     double S10 = S_fn(g1, g0, f_0, f_1), S20 = S_fn(g2, g0, f_0, f_2),
            S21 = S_fn(g2, g1, f_1, f_2);
-    beta[0] = mol_detail::beta_esc(tau10, tau_cnt);
-    beta[1] = mol_detail::beta_esc(tau20, tau_cnt);
-    beta[2] = mol_detail::beta_esc(tau21, tau_cnt);
+    beta[0] = mol_detail::beta_esc(tau10, e_C);
+    beta[1] = mol_detail::beta_esc(tau20, e_C);
+    beta[2] = mol_detail::beta_esc(tau21, e_C);
     Ld_out = (DE_10 * A_10 * f_1 * esc_10 * (1.0 - Q_10 / S10) +
               DE_20 * A_20 * f_2 * esc_20 * (1.0 - Q_20 / S20) +
               DE_21 * A_21 * f_2 * esc_21 * (1.0 - Q_21 / S21)) /
@@ -811,7 +913,9 @@ inline double oi_cool_fs_solve(double nH, double T_K, double y_e, double y_a,
 // Jacobian that leave a line's collision partners unchanged, and the full and first
 // half steps of one attempt, which start from the same state).  Defined out of line in
 // cooling/cooling_memo.cc, so every caller shares one compiled evaluation and a kept
-// result is exactly what that evaluation returns (core/exact_memo.h).
+// result is exactly what that evaluation returns (core/exact_memo.h).  ci_cool_fs and
+// oi_cool_fs key their results on the choices of fc they read, and on y_He where
+// fc.he = On (the only case that reads it).
 double co_cool(double nH, double T_K, double y_H2, double Nc_CO,
                double tau_cnt);
 double oh_cool(double nH, double T_K, double y_H2, double Nc_OH,
@@ -823,9 +927,13 @@ double cii_cool_fs(double nH, double T_K, double y_e, double y_a, double y_m,
 double cii_cool_meta(double nH, double T_K, double y_e, double tau_cnt,
                      double Nc, double T_rad, double esc[1]);
 double ci_cool_fs(double nH, double T_K, double y_e, double y_a, double y_m,
-                  double tau_cnt, double Nc, double T_rad, double esc[3]);
+                  double tau_cnt, double Nc, double T_rad, double esc[3],
+                  double y_He = 0.0,
+                  const FsCollisionCoef& fc = FsCollisionCoef{});
 double oi_cool_fs(double nH, double T_K, double y_e, double y_a, double y_m,
-                  double tau_cnt, double Nc, double T_rad, double esc[3]);
+                  double tau_cnt, double Nc, double T_rad, double esc[3],
+                  double y_He = 0.0,
+                  const FsCollisionCoef& fc = FsCollisionCoef{});
 
 // ---------------------------------------------------------------------------
 // line_cool_metal — combines all line cooling for one cell/time step.
@@ -835,24 +943,30 @@ double oi_cool_fs(double nH, double T_K, double y_e, double y_a, double y_m,
 //   y_CI=y[Sp::C], y_CII=y[Sp::Cp], y_OI=y[Sp::O], y_OH=y[Sp::OH],
 //   y_CO=y[Sp::CO], y_H2O=y[Sp::H2O]
 //
-// Column densities (Nc_XX) are computed in the application layer as
-//   Nc_XX = y_XX * nH * lsh_XX  (Jeans length limited)
+// Column densities (Nc_XX) are one-sided, from the centre of the core to its
+// edge, computed in the application layer as
+//   Nc_XX = y_XX * nH * lsh_XX, lsh_XX = min(lambda_J / 2, 3 v_D,XX t_eff)
+// (Omukai 2000, eq. 15, halved).  The line optical depths take them as they are
+// (co_cool_eval and the fine-structure block above).
 //
 // H2/HD cooling calls are delegated to the existing cooling.h functions
 // (h2_cooling, hd_cooling), so LineCoolRates.H2 and HD are filled by caller.
+//
+// mH is m_H / m_p of the call (ChemParams::mass_factor_per_h_nucleus): the
+// per-volume emission is divided by n_H m_H.
 //
 // This function computes CO, OH, H2O, CII, CI, OI.
 // It sets rates.CO, .OH, .H2O, .CII, .CI, .OI and .Lya.
 // ---------------------------------------------------------------------------
 inline void line_cool_metal(
     double nH, double T_K, double T_rad, double y_H, double y_H2, double y_e,
-    [[maybe_unused]] double y_Hp, [[maybe_unused]] double y_He, double y_CI,
-    double y_CII, double y_OI, double y_OH, double y_CO, double y_H2O,
-    double tau_cnt, double Nc_CO, double Nc_OH, double Nc_H2O, double Nc_CII,
-    double Nc_CI, double Nc_OI, EscapeState& es, LineCoolRates& rates) {
-  constexpr double yHe = abundance_ref::yHe;
+    [[maybe_unused]] double y_Hp, double y_He, double y_CI, double y_CII,
+    double y_OI, double y_OH, double y_CO, double y_H2O, double tau_cnt,
+    double Nc_CO, double Nc_OH, double Nc_H2O, double Nc_CII, double Nc_CI,
+    double Nc_OI, double mH, EscapeState& es, LineCoolRates& rates,
+    const FsCollisionCoef& fs_coef = FsCollisionCoef{}) {
   constexpr double m_p = phys::m_p;
-  const double rho_norm = 1.0 / ((1.0 + 4.0 * yHe) * m_p);  // 1/((1+4yHe)mp)
+  const double rho_norm = 1.0 / (mH * m_p);  // 1 / m_H
 
   auto emit = [&](double Ld, double abundance) -> double {
     return abundance * Ld * nH * rho_norm;
@@ -894,8 +1008,8 @@ inline void line_cool_metal(
   }
   // CI (fine + metastable)
   {
-    double Ld_fs =
-        ci_cool_fs(nH, T_K, y_e, y_H, y_H2, tau_cnt, Nc_CI, T_rad, es.esc_CI);
+    double Ld_fs = ci_cool_fs(nH, T_K, y_e, y_H, y_H2, tau_cnt, Nc_CI, T_rad,
+                              es.esc_CI, y_He, fs_coef);
     rates.CI = emit(Ld_fs, y_CI);
     rates.per_CI = emit(Ld_fs, 1.0);
     // (metastable CI: T > 3000 K — similar 3-level system, omitted for brevity)
@@ -903,8 +1017,8 @@ inline void line_cool_metal(
   // OI (fine; skip if T < 15 K)
   {
     if (T_K > 15.0) {
-      double Ld_fs =
-          oi_cool_fs(nH, T_K, y_e, y_H, y_H2, tau_cnt, Nc_OI, T_rad, es.esc_OI);
+      double Ld_fs = oi_cool_fs(nH, T_K, y_e, y_H, y_H2, tau_cnt, Nc_OI, T_rad,
+                                es.esc_OI, y_He, fs_coef);
       rates.OI = emit(Ld_fs, y_OI);
       rates.per_OI = emit(Ld_fs, 1.0);
     } else {
@@ -912,11 +1026,11 @@ inline void line_cool_metal(
       rates.per_OI = 0.0;
     }
   }
-  // Ly-alpha (H I recombination cooling, nH ≤ 1e10)
+  // Ly-alpha (H I electron-impact excitation, Cen 1992; zero above nH = 1e10)
   if (nH <= 1.0e10) {
     double T_5 = 1.0e-5 * T_K;
     rates.Lya = y_e * y_H * 7.50e-19 / (1.0 + std::sqrt(T_5)) *
-                std::exp(-1.18348e5 / T_K) * nH * rho_norm;
+                exp_or_zero(-1.18348e5 / T_K) * nH * rho_norm;
   } else {
     rates.Lya = 0.0;
   }

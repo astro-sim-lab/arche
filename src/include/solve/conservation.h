@@ -51,9 +51,9 @@
 // orders of magnitude along the collapse.
 // A charged input is neutralised once, before the first step, by this projection
 // (chem_integrate_adaptive in solve/chemistry.h) and rejected when that needs more
-// than kMaxRelShift, unless its net charge is at most atol: that is moved onto the
-// electrons instead.  The guard bounds the per-species RELATIVE shift, and for a pure charge residual
-// shift_i = q_i * lambda_q with lambda_q = r_q / SUM_i y_i q_i^2, so the
+// than kMaxRelShift, unless its net charge is at most atol: absorb_charge below then
+// removes it.  The guard bounds the per-species RELATIVE shift, and for a pure charge
+// residual shift_i = q_i * lambda_q with lambda_q = r_q / SUM_i y_i q_i^2, so the
 // projection declines once
 //     |SUM_i q_i y_i|  >  (kMaxRelShift / max_i|q_i|) * SUM_i y_i q_i^2
 // = 3.33e-3 * SUM_i y_i q_i^2 for the 23-species network and 1.0e-2 * SUM_i
@@ -76,9 +76,22 @@
 // what an unweighted (w_i = 1) least-norm correction would do, and which would
 // move such a species by many decades.  It also returns essentially the whole
 // absolute correction to the dominant carrier, i.e. to the species whose
-// rounding produced the residual.  It cannot flip a sign: Δ_i = y_i·s_i with
-// |s_i| bounded by kMaxRelShift, and a species at exactly zero has w_i = 0 and
+// rounding produced the residual.  A species at exactly zero has w_i = 0 and
 // is never moved off zero.
+//
+// NO SPECIES IS TAKEN BELOW ZERO.  The least-norm solution knows nothing of
+// y >= 0, and where the only charge carriers are traces it can violate it.  With
+// cations alone the shift is q_i lambda_q with lambda_q about -1: a singly
+// charged ion goes to zero, a doubly charged one (He++; Gr-- where the electrons
+// are in excess) to about -y_i, and singly charged ions of elements ionised to
+// different degrees land on either side of zero.  A solution of the constraints
+// with y >= 0 exists all the same (no ions at all), so a species of at most
+// kMaxAbsShift that would become negative is held at zero and the others are
+// solved again, one species per pass, until none is negative.  Species whose
+// shift is -1 within rounding, on either side (kZeroRoundoff), are then held at
+// zero in the same way, so the others balance the charge without them.  The
+// result satisfies every row and is non-negative; it is not in general the one
+// of least norm among those, a difference of the size of the traces.
 //
 // ELEMENTS AND CHARGE ARE ENFORCED TOGETHER, NOT IN SEQUENCE.  They are
 // independent constraints — the electron carries charge and no element, LiH
@@ -118,18 +131,15 @@
 // quoting one.
 //
 // KNOWN LIMITS.
-//  * Above nH_eq = 1e18 cm^-3 with zeta == 0 and zeta_X == 0, the step takes
-//    a Saha equilibrium branch that RE-ANCHORS the He, D and Li totals to
-//    hard-coded reference abundances, while this projection's target is the
-//    totals the step was handed.  When the totals agree with the references the
-//    two coincide; when anything else has moved the totals, the projection keeps
-//    the handed totals and the Saha branch's re-anchoring no longer holds.  The
-//    branch drives the H total to 1.0 only to its Newton tolerance.
+//  * In the Saha regime the step's composition holds the element totals the step
+//    was handed only to the tolerance of the Saha solver's Newton iteration
+//    (core/saha_newton.h); the projection restores them to rounding.
 //  * An empty row (all carriers exactly zero) with nothing owed is dropped from
 //    that step's solve (the ACTIVE SET below); otherwise it would make the
 //    weighted matrix singular and decline the whole projection.  An empty row
-//    that IS owed a correction, and a repair beyond kMaxRelShift, remain decline
-//    paths.
+//    that IS owed a correction, and a repair beyond both kMaxRelShift and
+//    kMaxAbsShift, remain decline paths.  Holding a species at zero moves it by its
+//    own abundance, so a species above kMaxAbsShift is never held.
 //  * The projection changes abundances only, but those feed the ionisation terms
 //    and hence the adaptive timestep, so the density schedule of a collapse can
 //    move at the rounding level.
@@ -148,16 +158,19 @@
 //  * build_invariants() balances all three stoichiometry tables: tbl.reactions,
 //    tbl.saha (n_saha = 18 full / 9 minimal for primordial, 53 for
 //    metal_grain) and tbl.grain_reactions (148 for metal_grain; primordial has
-//    n_grain = 0).  saha drives the branch that rewrites y above nH_eq and
-//    grain_reactions moves species between the gas and the mantle, so a typo
-//    in either is as consequential as one in reactions.  Every shipped table
-//    balances (n_invariants > 0 for all four models).
+//    n_grain = 0).  saha drives the branch that rewrites y above
+//    ChemParams::saha_threshold_nH and grain_reactions moves species between the
+//    gas and the mantle, so a typo in either is as consequential as one in
+//    reactions.  Every shipped table balances (n_invariants > 0 for all four
+//    models).
 //
 // ---------------------------------------------------------------------------
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 
+#include "core/finite.h"  // arche::is_finite, is_nan, is_inf (finite-math-only safe)
 #include "core/species_composition.h"
 #include "kinetics/topology.h"  // Reaction, ReactionTable
 
@@ -169,6 +182,25 @@ namespace conservation {
 //: over, so the projection declines and leaves both the state and the evidence
 //: untouched.
 inline constexpr double kMaxRelShift = 1.0e-2;
+
+//: Absolute size below which a repair is not held to kMaxRelShift.  The relative bound
+//: is meaningless for a species far below the solver's own absolute tolerance
+//: (Tolerance::atol = 1e-14): the linear solves leave residuals of 1e-30..1e-22 on the
+//: charge and element rows, and when the only charge carriers are at 6e-29 that is
+//: 1..1e7 times the carriers, so every step was declined however short.  A repair that
+//: moves a species by at most this much (about one ulp of an abundance of order 1,
+//: 2.2e-16, and two decades under atol) is applied even where it exceeds kMaxRelShift
+//: of that species, and a species of at most this abundance that the repair would make
+//: negative is held at zero; a repair above this bound is still declined.
+inline constexpr double kMaxAbsShift = 1.0e-16;
+
+//: Largest remainder |y_i + Delta_i| / y_i that is stored as zero where the repair removes
+//: a species.  The exact shift is then -1 and the remainder is the rounding of the scaled
+//: solve and of the sum of the multipliers: up to 5.4 epsilon for the 11 rows of
+//: Nakauchi2021, with or without FMA.  Without it the sign and size of the remainder, and
+//: with them the state stored, would depend on the build.
+inline constexpr double kZeroRoundoff =
+    8.0 * std::numeric_limits<double>::epsilon();
 
 //: Upper bound on the number of invariant rows: one per tracked element, one for
 //: the number of grains, plus charge.  Sizes the per-cell carry (ChemCell::cons_carry) and the scratch
@@ -249,9 +281,9 @@ int build_invariants(const Table& tbl, double* out, int& charge_row) {
 
   // Every loaded record of every stoichiometry table the ReactionTable carries
   // must balance.  Checking `reactions` alone leaves the guarantee incomplete:
-  // `saha` drives the branch that rewrites y above nH_eq and `grain_reactions`
-  // moves species between the gas and the mantle, so a typo in either is just
-  // as consequential.
+  // `saha` drives the branch that rewrites y above ChemParams::saha_threshold_nH
+  // and `grain_reactions` moves species between the gas and the mantle, so a typo
+  // in either is just as consequential.
   for (int r = 0; r < tbl.n_loaded && r < Table::N_react; ++r) {
     const Reaction& rx = tbl.reactions[r];
     const int extra =
@@ -310,23 +342,29 @@ void fill_invariants(Table& tbl) {
 // Returns true if the correction was computed and applied (including the case
 // where there was nothing to correct), false if the projection declined: no
 // invariant rows, a weighted normal matrix that is not positive definite, or a
-// repair exceeding kMaxRelShift.  Declining leaves y and carry exactly as they
+// repair exceeding both kMaxRelShift and kMaxAbsShift.  An accepted repair leaves
+// every y >= 0 that was >= 0.  Declining leaves y and carry exactly as they
 // were, i.e. the behaviour without this file, so it is never worse than not
 // having called it.
+//
+// project_nonzero is project without the treatment of the elements absent from
+// y_in, with the absolute bound as an argument; project_least_norm is one pass of it,
+// the solution without the bound y >= 0.
 // ---------------------------------------------------------------------------
 template <int N_sp>
 bool project_nonzero(const double* inv, int m, int charge_row,
                      const std::array<double, N_sp>& y_in,
                      std::array<double, N_sp>& y,
-                     std::array<double, kMaxRows>& carry);
+                     std::array<double, kMaxRows>& carry,
+                     double max_abs_shift = kMaxAbsShift);
 
 // An element whose carriers are all exactly zero entering the step, with nothing
 // carried, has a total of exactly zero; its carriers are non-negative, so each of them
 // leaves the step at zero.  Whatever the step left on them is rounding of the linear
 // solve (a carrier's row couples to other carriers of the same element, all zero), and
-// a correction of it would have to remove all of it -- a relative repair of -1, which
-// project_nonzero declines.  They are set to zero first; the charge row then accounts
-// for any charge they held.
+// a correction of it would have to remove all of it, which project_nonzero does only up
+// to kMaxAbsShift.  They are set to zero first; the charge row then accounts for any
+// charge they held.
 template <int N_sp>
 bool project(const double* inv, int m, int charge_row,
              const std::array<double, N_sp>& y_in, std::array<double, N_sp>& y,
@@ -355,11 +393,17 @@ bool project(const double* inv, int m, int charge_row,
   return true;
 }
 
+// One pass: the least-norm correction of y, applied (true) or not (false; y and carry
+// unchanged).  Where it removes species of at most max_abs_shift, it is not applied and
+// at_zero (all false on entry) is set for the species to hold at zero in the next pass:
+// the one of the lowest shift where any would be negative, otherwise all that end within
+// rounding of zero.
 template <int N_sp>
-bool project_nonzero(const double* inv, int m, int charge_row,
-                     const std::array<double, N_sp>& y_in,
-                     std::array<double, N_sp>& y,
-                     std::array<double, kMaxRows>& carry) {
+bool project_least_norm(const double* inv, int m, int charge_row,
+                        const std::array<double, N_sp>& y_in,
+                        std::array<double, N_sp>& y,
+                        std::array<double, kMaxRows>& carry,
+                        double max_abs_shift, std::array<bool, N_sp>& at_zero) {
   // Targets.  Element rows are formed from the per-step INCREMENTS and never as
   // the difference of two element totals: the increments are ~1e9 times smaller
   // than the totals here, so this expression carries the residual at full
@@ -511,14 +555,42 @@ bool project_nonzero(const double* inv, int m, int charge_row,
     const double lk = lam[k];
     for (int i = 0; i < N_sp; ++i) shift[i] += c[i] * lk;
   }
-  for (int i = 0; i < N_sp; ++i)
-    if (!std::isfinite(shift[i]) || std::abs(shift[i]) > kMaxRelShift)
-      return false;
+  bool declined = false;
+  std::array<bool, N_sp> removed{};
+  int lowest = -1;
+  for (int i = 0; i < N_sp; ++i) {
+    if (!arche::is_finite(shift[i])) return false;
+    if (std::abs(shift[i]) > kMaxRelShift) {
+      const double move = wgt[i] * shift[i];
+      const double after = wgt[i] + move;
+      const double roundoff = kZeroRoundoff * wgt[i];
+      if (wgt[i] > 0.0 && wgt[i] <= max_abs_shift && after <= roundoff) {
+        declined = true;
+        if (after >= -roundoff)
+          removed[i] = true;
+        else if (lowest < 0 || shift[i] < shift[lowest])
+          lowest = i;
+      } else if (std::abs(move) > max_abs_shift || !(after >= 0.0)) {
+        declined = true;
+      }
+    }
+  }
+  if (declined) {
+    // Holding one species changes the shifts of the others: hold the lowest alone.
+    if (lowest >= 0)
+      at_zero[lowest] = true;
+    else
+      at_zero = removed;
+    return false;
+  }
 
-  // Apply, and record what was actually stored.  y[i] and its corrected value
-  // are within a factor of two of each other, so (y_new − y_old) is exact by
-  // Sterbenz's lemma and `moved` is the change the file will show — not the
-  // change that was requested.
+  // Apply, and record what was actually stored.  Where the shift obeys
+  // kMaxRelShift, y[i] and its corrected value are within a factor of two of each
+  // other, so (y_new − y_old) is exact by Sterbenz's lemma.  A move of at most
+  // kMaxAbsShift on a species beyond that bound is not covered by the lemma;
+  // (y_new − y_old) is then the correctly rounded difference, within one rounding
+  // (2^-53 relative) of the stored change.  Either way `moved` is the change the
+  // file will show — not the change that was requested.
   std::array<double, N_sp> moved{};
   for (int i = 0; i < N_sp; ++i) {
     const double before = y[i];
@@ -543,6 +615,63 @@ bool project_nonzero(const double* inv, int m, int charge_row,
     carry[k] = static_cast<double>(static_cast<long double>(r[k]) - done);
   }
   return true;
+}
+
+template <int N_sp>
+bool project_nonzero(const double* inv, int m, int charge_row,
+                     const std::array<double, N_sp>& y_in,
+                     std::array<double, N_sp>& y,
+                     std::array<double, kMaxRows>& carry,
+                     double max_abs_shift) {
+  std::array<bool, N_sp> at_zero{};
+  if (project_least_norm<N_sp>(inv, m, charge_row, y_in, y, carry,
+                               max_abs_shift, at_zero))
+    return true;
+  // Declining leaves y as it was, so the species held at zero are kept only on success.
+  // Every pass holds at least one more species, so there are at most N_sp of them; the
+  // targets of the next pass, formed from y_in - y, contain what was taken from it.
+  std::array<double, N_sp> yc = y;
+  for (;;) {
+    bool held = false;
+    for (int i = 0; i < N_sp; ++i)
+      if (at_zero[i]) {
+        yc[i] = 0.0;
+        held = true;
+      }
+    if (!held) return false;
+    at_zero.fill(false);
+    if (project_least_norm<N_sp>(inv, m, charge_row, y_in, yc, carry,
+                                 max_abs_shift, at_zero)) {
+      y = yc;
+      return true;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// absorb_charge — neutralise a composition whose net charge project declines to remove
+// but which is at most `atol`, i.e. inside every error weight.
+//
+// The charge is moved onto the electrons (species `electron`), which carry no element.
+// Where they are too few (an excess of H- or of negative grains), the composition is
+// projected onto its own totals and zero charge with atol in place of kMaxAbsShift.
+// Returns false, leaving y unchanged, for a larger charge.
+// ---------------------------------------------------------------------------
+template <int N_sp>
+bool absorb_charge(const double* inv, int m, int charge_row, int electron,
+                   double atol, std::array<double, N_sp>& y) {
+  const double* q = inv + static_cast<std::size_t>(charge_row) * N_sp;
+  double net = 0.0;
+  for (int i = 0; i < N_sp; ++i) net += q[i] * y[i];
+  if (!(std::abs(net) <= atol)) return false;
+  const double ye = y[electron] + net;
+  if (ye >= 0.0) {
+    y[electron] = ye;
+    return true;
+  }
+  const std::array<double, N_sp> y_in = y;
+  std::array<double, kMaxRows> no_carry{};
+  return project_nonzero<N_sp>(inv, m, charge_row, y_in, y, no_carry, atol);
 }
 
 }  // namespace conservation

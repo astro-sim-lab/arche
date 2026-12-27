@@ -58,6 +58,7 @@ struct Nakauchi2019 {
     struct rate_idx {
       static constexpr int Hp_rec_caseB = rxn::Hp_rec_caseB;
       static constexpr int Hep_rec = rxn::Hep_rec;
+      static constexpr int Hepp_rec_caseB = rxn::Hepp_rec_caseB;
       static constexpr int Hm_H_to_H2_e = rxn::Hm_H_to_H2_e;
       static constexpr int H2p_H_to_H2_Hp = rxn::H2p_H_to_H2_Hp;
       static constexpr int three_H = rxn::three_H;

@@ -37,6 +37,11 @@
 //   PRIM_ABUNDANCE_SET — abundance preset name         (optional, default:
 //   solar)
 //                        currently supported: solar, default
+//   PRIM_H2HEAT_NCR, PRIM_H2HEAT_CASCADE_* — not read: the demo uses
+//                        omukai2000 (the default before cascade) and stops on
+//                        any other value
+//   PRIM_LW_SPECTRUM, PRIM_LW_TBB — not read: the demo uses the flat
+//                        spectrum (the default) and stops on any other value
 
 #include <cmath>
 #include <cstdio>
@@ -45,10 +50,66 @@
 #include <string>
 
 #include "api/arche_api.h"  // non-template facade: PrimCell, chem_full_step_prim
+#include "collapse_defaults.h"
+#include "cooling/h2_formation_heating.h"  // parse_h2heat_ncr
+#include "kinetics/lw_spectrum.h"  // parse_lw_spectrum
 #include "solve/chemistry.h"  // kernel helper still used directly: c_H2
 
 int main() {
-  constexpr double kCrAttenuColDens = 96.0;
+  // ── PRIM_H2HEAT_NCR: not read by this demo ─────────────────────────────────
+  // The demo always uses the critical density omukai2000 of the H2 formation
+  // heating (cooling/h2_formation_heating.h), the default before cascade; it
+  // sets it in params below, as ChemParams{} has cascade.  It stops on an
+  // invalid or another value instead of ignoring the variable.
+  if (const char* env_ncr = std::getenv("PRIM_H2HEAT_NCR");
+      env_ncr && env_ncr[0] != '\0') {
+    arche::H2HeatNcr ncr = arche::H2HeatNcr::Omukai2000;
+    if (!arche::parse_h2heat_ncr(env_ncr, ncr)) {
+      std::fprintf(stderr, "ERROR: PRIM_H2HEAT_NCR='%s' is not one of %s\n",
+                   env_ncr, arche::kH2HeatNcrNames);
+      return 1;
+    }
+    if (ncr != arche::H2HeatNcr::Omukai2000) {
+      std::fprintf(stderr,
+                   "ERROR: prim_chem does not read PRIM_H2HEAT_NCR='%s'; it "
+                   "uses omukai2000 only.  Unset the variable or run "
+                   "prim_collapse\n",
+                   env_ncr);
+      return 1;
+    }
+  }
+  // PRIM_H2HEAT_CASCADE_*: not read either (they belong to cascade).
+  for (const char* key : {"SPLIT", "GRAIN", "GRAIN_WEIGHTS", "HIGHV", "ROT",
+                          "XROT", "LOWT"}) {
+    const std::string var = std::string("PRIM_H2HEAT_CASCADE_") + key;
+    if (const char* env = std::getenv(var.c_str()); env && env[0] != '\0') {
+      std::fprintf(stderr,
+                   "ERROR: prim_chem does not read %s='%s'; unset the variable "
+                   "or run prim_collapse\n",
+                   var.c_str(), env);
+      return 1;
+    }
+  }
+  // PRIM_LW_SPECTRUM, PRIM_LW_TBB: not read either (kinetics/lw_spectrum.h);
+  // the demo uses the flat spectrum.
+  if (const char* env = std::getenv("PRIM_LW_SPECTRUM"); env && env[0] != '\0') {
+    arche::LwSpectrum shape = arche::LwSpectrum::Flat;
+    if (!arche::parse_lw_spectrum(env, shape) ||
+        shape != arche::LwSpectrum::Flat) {
+      std::fprintf(stderr,
+                   "ERROR: prim_chem does not read PRIM_LW_SPECTRUM='%s'; it uses "
+                   "flat only.  Unset the variable or run prim_collapse\n",
+                   env);
+      return 1;
+    }
+  }
+  if (const char* env = std::getenv("PRIM_LW_TBB"); env && env[0] != '\0') {
+    std::fprintf(stderr,
+                 "ERROR: prim_chem does not read PRIM_LW_TBB='%s'; unset the "
+                 "variable or run prim_collapse\n",
+                 env);
+    return 1;
+  }
 
   // ── Chemistry table (HDF5) ────────────────────────────────────────────────
   const char* env_table = std::getenv("PRIM_CHEM_TABLE");
@@ -103,7 +164,7 @@ int main() {
   double zred = getenv_dbl("PRIM_REDSHIFT", 0.0);
   double jlw21 = getenv_dbl("PRIM_JLW21", 0.0);
 
-  double cr_atten_col_dens = kCrAttenuColDens;
+  double cr_atten_col_dens = collapse_defaults::kCrAttenuColDens;
   const char* env_cr_col = std::getenv("PRIM_CR_ATTEN_COL_DENS");
   if (env_cr_col && env_cr_col[0] != '\0') {
     try {
@@ -193,6 +254,8 @@ int main() {
   // ── Chemistry parameters ──────────────────────────────────────────────────
   arche::ChemParams params{};
   params.T_rad = 2.725 * (1.0 + zred);  // CMB temperature [K]
+  // The demo keeps the single-step n_cr (ChemParams{} has Cascade).
+  params.h2heat_ncr = arche::H2HeatNcr::Omukai2000;
 
   // ── Print header ──────────────────────────────────────────────────────────
   std::printf(
@@ -217,20 +280,22 @@ int main() {
     const double lmbd_J =
         std::sqrt(kPi * kKB * T_K / (kGGrav * mu * kMp * rho));
 
-    // Column densities (Jeans-length approximation)
+    // One-sided column densities, from the centre of a core of diameter
+    // lambda_J to its edge (radius lambda_J / 2).
     // NOTE: in a 3-D fluid code these come from column integration.
-    const double Nc_H = y[0] * nH * lmbd_J;
-    const double Nc_H2 = y[1] * nH * lmbd_J;
-    const double Nc_HD = y[12] * nH * lmbd_J;
+    const double r_core = 0.5 * lmbd_J;
+    const double Nc_H = y[0] * nH * r_core;
+    const double Nc_H2 = y[1] * nH * r_core;
+    const double Nc_HD = y[12] * nH * r_core;
 
     // Build shielding environment (caller-supplied in a real fluid code)
     arche::ChemShielding shield;
-    shield.zeta = zeta0 * std::exp(-rho * lmbd_J / cr_atten_col_dens);
+    shield.zeta = zeta0 * std::exp(-rho * r_core / cr_atten_col_dens);
     shield.Nc_H = Nc_H;
     shield.Nc_H2 = Nc_H2;
     shield.Nc_HD = Nc_HD;
     shield.J_LW21 = jlw21;
-    shield.cnt_column = rho * lmbd_J;  // continuum depth = opacity * column
+    shield.cnt_column = rho * r_core;  // continuum depth = opacity * column
 
     st.nH = nH;  // fixed (isothermal/isochoric demo)
     st.T_K = T_K;

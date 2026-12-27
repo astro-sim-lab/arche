@@ -16,9 +16,9 @@
 // NOTE: kgr[129]  (1-based index 130) is absent — never assigned, stays 0.
 //
 // References:
-//   Hocuk et al. 2016, A&A 586, A35          (adsorption / desorption)
-//   Esplugues et al. 2016, A&A 591, A91      (surface reactions)
-//   Esplugues et al. 2019, arXiv:1904.03420  (surface reactions)
+//   Hocuk et al. 2016, MNRAS 456, 2586       (adsorption / desorption)
+//   Esplugues et al. 2016, A&A 591, A52      (surface reactions)
+//   Esplugues et al. 2019, MNRAS 486, 1853   (surface reactions)
 //   Cazaux & Tielens 2010, ApJ 715, 698      (chemisorption H/D)
 //   Hasegawa & Herbst 1993, MNRAS 261, 83    (CR desorption)
 //
@@ -27,11 +27,41 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <stdexcept>
 
+#include "core/finite.h"  // arche::is_finite, is_nan, is_inf (finite-math-only safe)
 #include "core/species_index.h"  // metal_grain::Species, SpId, make_mass_array
 #include "cooling/grain.h"       // vol_gr()
 
 namespace arche {
+
+// Adsorption sites per volume [cm^-3]: 4 alpha_MRN nH / d_pp^2, the grain surface
+// (four times the geometric cross-section alpha_MRN [cm^2 per H nucleus]) over the
+// area of one site, d_pp^2 with d_pp = 3e-8 cm. Nakauchi et al. (2021), p. 3414
+// below Eq. (B5), with the cross-section of Eq. (B1), p. 3412. The sites follow
+// the metallicity and the evaporation factor V / V_0 through the same
+// cross-section as adsorption (grains evaporate keeping the MRN distribution,
+// ibid. p. 3410). At alpha_MRN = 1e-21 cm^2 (Z = 1, V = V_0) this is
+// 4e-5 nH / 9 (Esplugues et al. 2016, p. A52-3, Eq. 4; Hocuk et al. 2016,
+// p. 2602, Eq. A3); scaling that expression keeps its rounding there.
+// No cross-section gives no sites.
+inline double surface_site_density(double nH, double alpha_MRN) {
+  if (!(nH > 0.0) || !arche::is_finite(nH))
+    throw std::invalid_argument("Hydrogen number density must be finite and positive");
+  if (alpha_MRN < 0.0 || !arche::is_finite(alpha_MRN))
+    throw std::invalid_argument("Grain cross-section must be finite and nonnegative");
+  const double sites = 4.0e-5 * nH / 9.0 * (alpha_MRN / 1.0e-21);
+  if (!arche::is_finite(sites))
+    throw std::invalid_argument("Grain-surface site density must be finite");
+  return sites;
+}
+
+// Grain cross-section per H nucleus [cm^2] at mass density rho and grain temperature
+// T_gr_K: 1e-21 Z cm^2 with the MRN distribution's volume left after evaporation.
+inline double grain_cross_section(double Z_metal, double rho, double T_gr_K) {
+  return 1.0e-21 * Z_metal *
+         (detail::vol_gr(rho, T_gr_K) / detail::vol_gr(rho, 2.725));
+}
 
 // ---------------------------------------------------------------------------
 // grain_coef_rates
@@ -60,13 +90,15 @@ namespace arche {
 //     JH2O  : y[H2O_p] = H2O physisorbed abundance (per H)
 //     Jtot  : y[H_c] + y[D_c]  = total chemisorbed H+D abundance (per H)
 //     zeta   : cosmic-ray ionization rate [s^{-1}]
+//     mH    : m_H / m_p (ChemParams::mass_factor_per_h_nucleus); rho = nH mH m_p
 //     kgr   : output array, length 151
 // ---------------------------------------------------------------------------
 template <class Want>
 inline void grain_coef_rates(double nH, double T_K, double T_gr_K,
                              double Z_metal, double JH2, double JH2O,
                              double Jtot, double zeta, double T_cr_eff,
-                             std::array<double, 151>& kgr, Want want) {
+                             double mH, std::array<double, 151>& kgr,
+                             Want want) {
   // Entries are evaluated only where `want` asks for them (the sink's kept slots),
   // together with the entries they are copied from.
   auto need = [&](int i) -> bool {
@@ -78,8 +110,8 @@ inline void grain_coef_rates(double nH, double T_K, double T_gr_K,
   constexpr double k_B = phys::k_B;
   constexpr double pi = phys::pi;
   constexpr double m_p = phys::m_p;
+  constexpr double m_u = phys::m_u;
   constexpr double h_b = phys::hbar;  // ℏ [erg·s]
-  constexpr double yHe = abundance_ref::yHe;
 
   // ── Species masses [g] (21 surface species, 0-based), derived from the
   // canonical catalog.  Local order matches metal_grain Sp 68..88:
@@ -93,58 +125,82 @@ inline void grain_coef_rates(double nH, double T_K, double T_gr_K,
       SpId::CH_p, SpId::CH2_p, SpId::CH3_p, SpId::CH4_p>>();
 
   // ── Derived quantities ────────────────────────────────────────────────
-  double rho = nH * (1.0 + 4.0 * yHe) * m_p;
+  double rho = nH * mH * m_p;
   double stick = 1.0 / (1.0 + 4.0e-2 * std::sqrt(T_K + T_gr_K) + 2.0e-3 * T_K +
                         8.0e-6 * T_K * T_K);
   double nu_0 = 1.0e12;
-  double alpha_MRN = 1.0e-21 * Z_metal *
-                     (detail::vol_gr(rho, T_gr_K) / detail::vol_gr(rho, 2.725));
-  double vel_H = std::sqrt(8.0 * k_B * T_K / (pi * m_p));
-  double nd_nsite = 4.0e-5 * nH / 9.0;
+  // Grain cross section per H nucleus [cm^2]: 1e-21 Z cm^2 per H nucleus.  It is
+  // per H nucleus, as Z_metal fixes the dust per H nucleus, so it does not depend
+  // on mH (mH enters through rho only).
+  if (Z_metal < 0.0 || !arche::is_finite(Z_metal))
+    throw std::invalid_argument("Metallicity must be finite and nonnegative");
+  double alpha_MRN = grain_cross_section(Z_metal, rho, T_gr_K);
+  // Mean thermal speed of a particle of mass 1 u; species i moves at
+  // vel_u / sqrt(mass[i]).
+  double vel_u = std::sqrt(8.0 * k_B * T_K / (pi * m_u));
+  const double nd_nsite = surface_site_density(nH, alpha_MRN);
+  kgr.fill(0.0);
+  if (nd_nsite == 0.0) return;
 
   double f_ice = std::min(1.0, JH2O * nH / nd_nsite);
   double f_bare = std::max(0.0, 1.0 - f_ice);
   double f_h2i = std::min(1.0, JH2 * nH / nd_nsite);
   double f_h2b = std::max(0.0, 1.0 - f_h2i);
   double f_chem = Jtot * nH / nd_nsite;
+  // Fraction of empty chemisorption sites (the 1 - f_chem of Eqs. B4 and B6), at
+  // least 0. A site holds one H or D atom, but the sites follow V / V_0 while the
+  // chemisorbed atoms do not, so f_chem exceeds 1 when the grains shrink faster
+  // than H(c) and D(c) leave, at trial states of the solver, or in a state given
+  // by the caller. No atom is then chemisorbed; the excess is removed by
+  // desorption (kgr[22], kgr[25]) and the reactions with H(c) and D(c)
+  // (kgr[117], kgr[118], kgr[120]..kgr[123]).
+  const double f_empty_chem = std::max(0.0, 1.0 - f_chem);
 
   // Helper: tunneling + activation barrier P_max for given Ea [K] and masses
   auto P_tunnel = [&](double m_red_amu, double Ea_K) -> double {
-    double m_red = m_p * m_red_amu;
+    double m_red = m_u * m_red_amu;
     return std::max(
         std::exp(-(2.0e-8 / h_b) * std::sqrt(2.0 * m_red * k_B * Ea_K)),
         std::exp(-Ea_K / T_gr_K));
   };
 
-  kgr.fill(0.0);
+  // Probability that an atom of mass m_amu arriving from the gas crosses the
+  // chemisorption barrier E_act = 1000 K (Nakauchi et al. 2021, Eq. B3; Hocuk et al.
+  // 2016, Table C4): tunnelling through a rectangular barrier of width 1 A,
+  // exp(-2 (1 A) sqrt(2 m k_B E_act) / hbar) (Hocuk et al. 2016, Eq. A7), plus
+  // passing over it. The atom comes with the kinetic energy of the gas: the fraction
+  // of a Maxwellian flux onto the surface whose energy normal to it exceeds E_act is
+  // exp(-E_act / T_gas) (Esplugues et al. 2016, Eq. A.3). An atom that has come to
+  // the grain temperature is physisorbed, and reaches a chemisorption site through
+  // the physisorbed -> chemisorbed rates (kgr[116], kgr[119]) at T_gr.
+  auto P_chem_from_gas = [&](double m_amu) -> double {
+    const double m_red = m_u * m_amu;
+    return std::exp(-(2.0e-8 / h_b) * std::sqrt(2.0 * m_red * k_B * 1.0e3)) +
+           std::exp(-1.0e3 / T_K);
+  };
 
   // ==========================================================================
   // (1) Adsorption  kgr(1..21)  →  C++ [0..20]
-  //     X(g) → X(p):  k = α_MRN · stick · vel_H / √mass
+  //     X(g) → X(p):  k = α_MRN · stick · vel_u / √mass
   //     kgr(2): H(g) → H(c)  includes chemisorption probability
   //     kgr(5): D(g) → D(c)  same
   // ==========================================================================
 
   // kgr[0]: H(g) → H(p)
-  if (need(0)) kgr[0] = alpha_MRN * stick * vel_H / std::sqrt(mass[0]);
+  if (need(0)) kgr[0] = alpha_MRN * stick * vel_u / std::sqrt(mass[0]);
 
-  // kgr[1]: H(g) → H(c)  Esplugues 2016 appendix B
-  if (need(1)) {
-    double m_red = m_p * mass[0];
-    double P =
-        std::exp(-(2.0e-8 / h_b) * std::sqrt(2.0 * m_red * k_B * 1.0e3)) +
-        std::exp(-1.0e3 / T_gr_K);
-    kgr[1] =
-        alpha_MRN * stick * (vel_H / std::sqrt(mass[0])) * P * (1.0 - f_chem);
-  }
+  // kgr[1]: H(g) → H(c)  (Nakauchi et al. 2021, Eqs. B3-B4)
+  if (need(1))
+    kgr[1] = alpha_MRN * stick * (vel_u / std::sqrt(mass[0])) *
+             P_chem_from_gas(mass[0]) * f_empty_chem;
 
   // kgr[2]: H2(g) → H2(p)
-  if (need(2)) kgr[2] = alpha_MRN * stick * vel_H / std::sqrt(mass[2]);
+  if (need(2)) kgr[2] = alpha_MRN * stick * vel_u / std::sqrt(mass[2]);
 
   // D and HD are not depleted onto grain surfaces: their gas-phase abundance
   // (y ~ 1e-5) far exceeds the number of available surface binding sites per H
-  // nucleus (~1e-6), so bulk physisorption of deuterated species is suppressed
-  // by site saturation.  The adsorption coefficients below carry no monolayer
+  // nucleus (4.4e-6 Z V / V_0), so bulk physisorption of deuterated species is
+  // suppressed by site saturation.  The adsorption coefficients below carry no monolayer
   // limit, which would otherwise freeze several monolayers' worth of HD onto
   // cold (T_gr ~ T_CMB) grains and spuriously deplete gas-phase HD.  D/HD are
   // therefore kept in the gas, where HD remains an important coolant.
@@ -157,11 +213,11 @@ inline void grain_coef_rates(double nH, double T_K, double T_gr_K,
 
   // 7..16: O, O2, OH, CO, CO2, H2O, HO2, H2O2, HCO, H2CO
   for (int i = 6; i <= 15; ++i)
-    if (need(i)) kgr[i] = alpha_MRN * stick * vel_H / std::sqrt(mass[i]);
+    if (need(i)) kgr[i] = alpha_MRN * stick * vel_u / std::sqrt(mass[i]);
 
   // 17..21: C, CH, CH2, CH3, CH4
   for (int i = 16; i <= 20; ++i)
-    if (need(i)) kgr[i] = alpha_MRN * stick * vel_H / std::sqrt(mass[i]);
+    if (need(i)) kgr[i] = alpha_MRN * stick * vel_u / std::sqrt(mass[i]);
 
   // ==========================================================================
   // (2) Thermal desorption  kgr(22..42)  →  C++ [21..41]
@@ -240,13 +296,26 @@ inline void grain_coef_rates(double nH, double T_K, double T_gr_K,
   //   k = (nu_0/N_site)*(P_bare*(1-alpha_b)+P_ice*(1-alpha_i)) [/2 homonuclear]
   // ==========================================================================
 
+  // exp(-2 E / (3 T_gr)) of a barrier E [K]: the reactions share a few barriers, so
+  // each is taken once per call (the same expression, hence the same value).
+  std::array<double, 32> bx_E, bx_v;
+  int bx_n = 0;
+  auto bexp = [&](double E) {
+    for (int i = 0; i < bx_n; ++i)
+      if (bx_E[i] == E) return bx_v[i];
+    const double v = std::exp(-2.0 * E / (3.0 * T_gr_K));
+    if (bx_n < 32) {
+      bx_E[bx_n] = E;
+      bx_v[bx_n] = v;
+      ++bx_n;
+    }
+    return v;
+  };
   auto Pbr = [&](double E1b, double E2b) -> double {
-    return f_bare * (std::exp(-2.0 * E1b / (3.0 * T_gr_K)) +
-                     std::exp(-2.0 * E2b / (3.0 * T_gr_K)));
+    return f_bare * (bexp(E1b) + bexp(E2b));
   };
   auto Pic = [&](double E1i, double E2i) -> double {
-    return f_ice * (std::exp(-2.0 * E1i / (3.0 * T_gr_K)) +
-                    std::exp(-2.0 * E2i / (3.0 * T_gr_K)));
+    return f_ice * (bexp(E1i) + bexp(E2i));
   };
 
   // kgr[42]: H(p)+H(p) → H2(p)
@@ -320,11 +389,9 @@ inline void grain_coef_rates(double nH, double T_K, double T_gr_K,
     double Pb = Pbr(1500., 1200.);
     double Pi = Pic(1420., 1300.);
     double mu = mass[6] * mass[9] / (mass[6] + mass[9]);
-    // Tunneling factor: the larger of the rectangular-barrier form and the
-    // empirical form exp(-6.5 + 2.0/T_gr_K).
-    double Pm = std::max(
-        std::exp(-(2.0e-8 / h_b) * std::sqrt(2.0 * m_p * mu * k_B * 650.0)),
-        std::exp(-6.5 + 2.0 / T_gr_K));
+    // The larger of tunnelling and thermal crossing, exp(-650 K / T_gr) (Nakauchi et
+    // al. 2021, Eqs. B14-B16; Esplugues et al. 2019, Table A4).
+    double Pm = P_tunnel(mu, 650.0);
     double Pr = Pm / (Pm + Pb + Pi);
     kgr[56] =
         (nu_0 / nd_nsite) * Pr * (Pb * (1. - 1.403e-1) + Pi * (1. - 1.400e-2));
@@ -404,14 +471,12 @@ inline void grain_coef_rates(double nH, double T_K, double T_gr_K,
     kgr[71] = (nu_0 / nd_nsite) *
               (Pbr(1500., 800.) * 8.659e-1 + Pic(1420., 800.) * 8.660e-2);
   // kgr[72]: O(p)+CO(p) → CO2(g)  (with tunneling, Ea=650K)
-  // Same empirical tunneling form as kgr[56].
+  // Same crossing probability as kgr[56].
   if (need(72)) {
     double Pb = Pbr(1500., 1200.);
     double Pi = Pic(1420., 1300.);
     double mu = mass[6] * mass[9] / (mass[6] + mass[9]);
-    double Pm = std::max(
-        std::exp(-(2.0e-8 / h_b) * std::sqrt(2.0 * m_p * mu * k_B * 650.0)),
-        std::exp(-6.5 + 2.0 / T_gr_K));
+    double Pm = P_tunnel(mu, 650.0);
     double Pr = Pm / (Pm + Pb + Pi);
     kgr[72] = (nu_0 / nd_nsite) * Pr * (Pb * 1.403e-1 + Pi * 1.400e-2);
   }
@@ -676,7 +741,7 @@ inline void grain_coef_rates(double nH, double T_K, double T_gr_K,
   // Returns: k_transition factor (not yet multiplied by alpha_MRN)
   auto CT_rate = [&](double E_Hc, double E_Hp, double E_s,
                      double m_amu) -> double {
-    double m_red = m_p * m_amu;
+    double m_red = m_u * m_amu;
     double P =
         std::exp(-(6.0e-8 / h_b) * std::sqrt(2.0 * m_red * k_B * (E_Hp - E_s)));
     return nu_0 * (8.0 * std::sqrt(pi * T_gr_K) * P * std::sqrt(E_Hc - E_Hp) /
@@ -687,35 +752,27 @@ inline void grain_coef_rates(double nH, double T_K, double T_gr_K,
 
   // kgr[116]: H(p) → H(c)
   if (need(116))
-    kgr[116] = CT_rate(1.0e4, 500.0, 200.0, mass[0]) * (1.0 - f_chem);
+    kgr[116] = CT_rate(1.0e4, 500.0, 200.0, mass[0]) * f_empty_chem;
 
-  // kgr[117]: H(g) + H(c) → H2(g)
-  if (need(117)) {
-    double m_red = m_p * mass[0];
-    double P =
-        std::exp(-(2.0e-8 / h_b) * std::sqrt(2.0 * m_red * k_B * 1.0e3)) +
-        std::exp(-1.0e3 / T_gr_K);
-    kgr[117] = alpha_MRN * stick * (vel_H / std::sqrt(mass[0])) * P / nd_nsite;
-  }
+  // kgr[117]: H(g) + H(c) → H2(g)  (Nakauchi et al. 2021, Eq. B18)
+  if (need(117))
+    kgr[117] = alpha_MRN * stick * (vel_u / std::sqrt(mass[0])) *
+               P_chem_from_gas(mass[0]) / nd_nsite;
 
   // kgr[118]: H(p) + H(c) → H2(g)
   if (need(118)) kgr[118] = CT_rate(1.0e4, 500.0, 200.0, mass[0]) / nd_nsite;
 
   // kgr[119]: D(p) → D(c)
   if (need(119))
-    kgr[119] = CT_rate(1.0e4, 558.0, 200.0, mass[3]) * (1.0 - f_chem);
+    kgr[119] = CT_rate(1.0e4, 558.0, 200.0, mass[3]) * f_empty_chem;
 
   // kgr[120]: H(g) + D(c) → HD(g)  [same rate as 118]
   if (need(120)) kgr[120] = kgr[117];
 
   // kgr[121]: D(g) + H(c) → HD(g)
-  if (need(121)) {
-    double m_red = m_p * mass[3];
-    double P =
-        std::exp(-(2.0e-8 / h_b) * std::sqrt(2.0 * m_red * k_B * 1.0e3)) +
-        std::exp(-1.0e3 / T_gr_K);
-    kgr[121] = alpha_MRN * stick * (vel_H / std::sqrt(mass[3])) * P / nd_nsite;
-  }
+  if (need(121))
+    kgr[121] = alpha_MRN * stick * (vel_u / std::sqrt(mass[3])) *
+               P_chem_from_gas(mass[3]) / nd_nsite;
 
   // kgr[122]: H(p) + D(c) → HD(g)  [same rate as 119]
   if (need(122)) kgr[122] = kgr[118];
@@ -734,7 +791,7 @@ inline void grain_coef_rates(double nH, double T_K, double T_gr_K,
 
   // kgr[127]: H(g) + H(g) → H2(g)  (simple formula, Cazaux&Tielens)
   if (need(127)) {
-    double m_red = m_p * mass[0];
+    double m_red = m_u * mass[0];
     double Ptun =
         std::exp(-(6.0e-8 / h_b) * std::sqrt(2.0 * m_red * k_B * 300.0));
     // Reuse CT_rate-like expression for effective chemisorption probability
@@ -742,20 +799,20 @@ inline void grain_coef_rates(double nH, double T_K, double T_gr_K,
                        std::sqrt(1.0e4 - 500.0) / (1.0e4 - 200.0) +
                    4.0 * std::sqrt((500.0 - 200.0) / (1.0e4 - 200.0)) *
                        std::exp(-(500.0 - 200.0) / T_gr_K);
-    kgr[127] = alpha_MRN * stick * vel_H / std::sqrt(mass[0]) / 2.0 /
+    kgr[127] = alpha_MRN * stick * vel_u / std::sqrt(mass[0]) / 2.0 /
                (1.0 + std::exp(-500.0 / T_gr_K) / P_eff);
   }
 
   // kgr[128]: H(g) + D(g) → HD(g)
   if (need(128)) {
-    double m_red = m_p * mass[3];
+    double m_red = m_u * mass[3];
     double Ptun =
         std::exp(-(6.0e-8 / h_b) * std::sqrt(2.0 * m_red * k_B * 358.0));
     double P_eff = 8.0 * std::sqrt(pi * T_gr_K) * Ptun *
                        std::sqrt(1.0e4 - 558.0) / (1.0e4 - 200.0) +
                    4.0 * std::sqrt((558.0 - 200.0) / (1.0e4 - 200.0)) *
                        std::exp(-(558.0 - 200.0) / T_gr_K);
-    kgr[128] = alpha_MRN * stick * vel_H / std::sqrt(mass[3]) /
+    kgr[128] = alpha_MRN * stick * vel_u / std::sqrt(mass[3]) /
                (1.0 + std::exp(-558.0 / T_gr_K) / P_eff);
   }
 
@@ -841,9 +898,9 @@ inline void grain_coef_rates(double nH, double T_K, double T_gr_K,
 inline void grain_coef_rates(double nH, double T_K, double T_gr_K,
                              double Z_metal, double JH2, double JH2O,
                              double Jtot, double zeta, double T_cr_eff,
-                             std::array<double, 151>& kgr) {
+                             double mH, std::array<double, 151>& kgr) {
   grain_coef_rates(nH, T_K, T_gr_K, Z_metal, JH2, JH2O, Jtot, zeta, T_cr_eff,
-                   kgr, [](int) { return true; });
+                   mH, kgr, [](int) { return true; });
 }
 
 }  // namespace arche

@@ -38,15 +38,17 @@
 //         1e-4-1e6 eV.  Energies are given to 3 digits; rows with the same
 //         energy are averaged.  Log-log interpolation; below 1e-4 eV
 //         sigma ~ E^-1/2 (polarization limit) joined to the first point.
-//   H+-H2 Krstic & Schultz 1999a (Atomic and Plasma-Material Interaction Data
-//         for Fusion 8, 1) and 1999c (Phys. Rev. A 60, 2118), fully quantal, as
-//         plotted in Pinto & Galli 2008, Fig. 6 (solid curve), 0.10-76 eV,
+//   H+-H2 Krstic & Schultz 1999a, 1999c, fully quantal, as plotted in Pinto &
+//         Galli 2008, Fig. 6 (solid curve), 0.10-76 eV,
 //         read from the figure.  Log-log interpolation; below 0.10 eV
 //         sigma = 1.05e-15 (E/eV)^-0.531 cm^2 (Pinto & Galli 2008); above, the
 //         power law of the last interval.
-//   H+-He Krstic & Schultz 1999a and 1999b (J. Phys. B 32, 2415),
-//         semiclassical, as plotted in Pinto & Galli 2008, Fig. 16 (solid
-//         curve), 0.099-90 eV, read from the figure.  Log-log interpolation;
+//   H+-He Krstic & Schultz 1999a, 1999b, as plotted in Pinto & Galli 2008,
+//         Fig. 16 (solid curve), 0.099-90 eV, read from the figure.  Pinto &
+//         Galli call the calculation semiclassical in Sect. 5.1 and fully
+//         quantal in the caption of Fig. 16.  (1999a: Atomic and
+//         Plasma-Material Interaction Data for Fusion 8, 1; 1999b: J. Phys. B
+//         32, 2415; 1999c: Phys. Rev. A 60, 2118.)  Log-log interpolation;
 //         below 0.099 eV the Langevin cross section
 //         2.41 pi sqrt(alpha e^2 / (2 E)), alpha_He = 0.207e-24 cm^3 (Pinto &
 //         Galli 2008); above, the power law of the last interval.
@@ -74,6 +76,8 @@
 // ---------------------------------------------------------------------------
 #include <cmath>
 #include <limits>
+
+#include "core/finite.h"  // arche::is_finite, is_nan, is_inf (finite-math-only safe)
 
 namespace arche {
 namespace magnetic {
@@ -1490,7 +1494,7 @@ static_assert(sizeof(kMtRates) / sizeof(kMtRates[0]) ==
 // <sigma v>(T) [cm^3 s^-1] for one pair; quiet NaN unless T is positive and
 // finite.
 inline double mt_rate(MtPair pair, double T_K) noexcept {
-  if (!(T_K > 0.0) || !std::isfinite(T_K))
+  if (!(T_K > 0.0) || !arche::is_finite(T_K))
     return std::numeric_limits<double>::quiet_NaN();
   const int p = static_cast<int>(pair);
   const double* r = detail::kMtRates[p];

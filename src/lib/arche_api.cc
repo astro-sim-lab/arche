@@ -5,7 +5,7 @@
 // arche_api.cc — implementation of the non-template public facade.
 //
 // This is the single translation unit that includes the full templated kernel
-// (chemistry.h, which pulls in Eigen via core/newton.h and HDF5 via
+// (chemistry.h, which pulls in Eigen via solve/integrator.h and HDF5 via
 // kinetics/topology.h) and instantiates it for the two supported models.
 // Linking libarche therefore gives an external application the complete
 // chemistry kernel without recompiling any template and without seeing
@@ -368,9 +368,11 @@ struct IModelCell {
   virtual double& mu() noexcept = 0;
   virtual double& gamma() noexcept = 0;
   virtual void reset() noexcept = 0;
-  virtual double mu_from_y() const noexcept = 0;
-  virtual double gamma_from_y(double T_K) const noexcept = 0;
-  virtual double T_from_e(double e_cgs) const noexcept = 0;
+  virtual double mass_per_h(MassPerH m) const noexcept = 0;
+  virtual double mu_from_y(MassPerH m) const noexcept = 0;
+  virtual double gamma_from_y(double T_K, MassPerH m) const noexcept = 0;
+  virtual double T_from_e(double e_cgs, MassPerH m) const noexcept = 0;
+  virtual double e_from_T(double T_K, MassPerH m) const noexcept = 0;
   virtual magnetic::Diffusivities resistivity(double T_K,
                                               double B_G) const noexcept = 0;
 };
@@ -381,6 +383,7 @@ struct IModelRuntime {
   virtual int n_species() const noexcept = 0;
   virtual const char* const* species() const noexcept = 0;
   virtual std::unique_ptr<IModelCell> make_cell() const = 0;
+  virtual bool owns(const IModelCell& c) const noexcept = 0;
   virtual ChemFullRates step(IModelCell& c, double dt, const ChemParams& p,
                              const ChemShielding& s) const = 0;
 };
@@ -399,17 +402,33 @@ struct ModelCellImpl final : IModelCell {
       cell.es = EscapeState{};
     }
   }
-  double mu_from_y() const noexcept override {
+  // A quiet NaN when the Composition sum is not finite and positive (y all zero,
+  // NaN or negative), the y chem_full_step rejects; the maps below then return
+  // NaN as well.  Constant keeps its value whatever y holds.
+  double mass_per_h(MassPerH m) const noexcept override {
+    const double mH = thermo::mass_factor_per_h_nucleus<Model>(cell.state.y, m);
+    return std::isfinite(mH) && mH > 0.0
+               ? mH
+               : std::numeric_limits<double>::quiet_NaN();
+  }
+  double mu_from_y(MassPerH m) const noexcept override {
     return thermo::mean_molecular_weight(
-        thermo::make_eos_composition<Model>(cell.state.y));
+        thermo::make_eos_composition<Model>(cell.state.y, mass_per_h(m)));
   }
-  double gamma_from_y(double T_K) const noexcept override {
+  double gamma_from_y(double T_K, MassPerH m) const noexcept override {
     return thermo::adiabatic_index(
-        thermo::make_eos_composition<Model>(cell.state.y), T_K);
+        thermo::make_eos_composition<Model>(cell.state.y, mass_per_h(m)),
+        T_K);
   }
-  double T_from_e(double e_cgs) const noexcept override {
+  double T_from_e(double e_cgs, MassPerH m) const noexcept override {
+    const double mH = mass_per_h(m);
+    if (std::isnan(mH)) return mH;
     return thermo::temperature_from_specific_internal_energy<Model>(
-        cell.state.y, e_cgs);
+        cell.state.y, mH, e_cgs);
+  }
+  double e_from_T(double T_K, MassPerH m) const noexcept override {
+    return thermo::specific_internal_energy(
+        thermo::make_eos_composition<Model>(cell.state.y, mass_per_h(m)), T_K);
   }
   magnetic::Diffusivities resistivity(double T_K,
                                       double B_G) const noexcept override {
@@ -436,6 +455,9 @@ struct ModelRuntimeImpl final : IModelRuntime {
   const char* const* species() const noexcept override { return names.data(); }
   std::unique_ptr<IModelCell> make_cell() const override {
     return std::make_unique<ModelCellImpl<Model>>();
+  }
+  bool owns(const IModelCell& c) const noexcept override {
+    return dynamic_cast<const ModelCellImpl<Model>*>(&c) != nullptr;
   }
   ChemFullRates step(IModelCell& c, double dt, const ChemParams& p,
                      const ChemShielding& s) const override {
@@ -533,19 +555,28 @@ double& model_cell_T_K(ModelCell& c) noexcept { return c.impl->T_K(); }
 double& model_cell_mu(ModelCell& c) noexcept { return c.impl->mu(); }
 double& model_cell_gamma(ModelCell& c) noexcept { return c.impl->gamma(); }
 void model_cell_reset(ModelCell& c) noexcept { c.impl->reset(); }
-double model_mu_from_y(const ModelCell& c) noexcept {
-  return c.impl->mu_from_y();
+bool model_cell_matches(const ModelRuntime& m, const ModelCell& c) noexcept {
+  return m.impl->owns(*c.impl);
 }
-double model_gamma_from_y(const ModelCell& c, double T_K) noexcept {
-  return c.impl->gamma_from_y(T_K);
+double model_mass_per_h(const ModelCell& c, MassPerH m) noexcept {
+  return c.impl->mass_per_h(m);
 }
-double model_T_from_e(const ModelCell& c, double e_cgs) noexcept {
-  return c.impl->T_from_e(e_cgs);
+double model_mu_from_y(const ModelCell& c, MassPerH m) noexcept {
+  return c.impl->mu_from_y(m);
+}
+double model_gamma_from_y(const ModelCell& c, double T_K, MassPerH m) noexcept {
+  return c.impl->gamma_from_y(T_K, m);
+}
+double model_T_from_e(const ModelCell& c, double e_cgs, MassPerH m) noexcept {
+  return c.impl->T_from_e(e_cgs, m);
+}
+double model_e_from_T(const ModelCell& c, double T_K, MassPerH m) noexcept {
+  return c.impl->e_from_T(T_K, m);
 }
 MagneticDiffusivities model_resistivity(const ModelCell& c, double T_K,
                                         double B_G) noexcept {
   const magnetic::Diffusivities d = c.impl->resistivity(T_K, B_G);
-  return MagneticDiffusivities{d.eta_O, d.eta_A};
+  return MagneticDiffusivities{d.eta_O, d.eta_A, d.eta_H};
 }
 
 ChemFullRates model_step(const ModelRuntime& m, ModelCell& c, double dt,

@@ -9,7 +9,7 @@
   columns : ionization rate zeta_ion = 0, 1e-17, 1e-15 s^-1
   colour  : log10 Rm, clipped to [-2, 10]
   contours: log10 Rm = 0 (thick) and 2, 4, 6, 8, 10 (thin)
-  white   : B = B_crit = (4 pi G M_J rho / lambda_J)^(1/2)
+  white   : B = B_crit = (4 pi G M_J rho / lambda_J)^(1/2), M_J = (pi/6) rho lambda_J^3
 
 Rm(lambda_J) = lambda_J^2 / (3 t_ff (eta_O + eta_A)) along the full
 Nakauchi2021 one-zone collapse tracks.

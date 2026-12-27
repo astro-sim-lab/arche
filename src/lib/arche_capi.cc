@@ -46,6 +46,43 @@ arche::ChemParams to_cpp(const ArcheChemParams& c) {
   p.J_H2 = c.J_H2;
   p.J_H2O = c.J_H2O;
   p.J_tot = c.J_tot;
+  p.mass_per_h = static_cast<arche::MassPerH>(c.mass_per_h);
+  p.integrator = static_cast<arche::Integrator>(c.integrator);
+  // The three model choices are checked here, for every model (chem_full_step
+  // checks grain_balance and photo_reverse_field only for the models that read
+  // them); to_cpp runs inside guarded(), so the throw becomes
+  // ARCHE_ERR_INVALID_ARGUMENT.
+  if (c.grain_balance != ARCHE_GRAIN_BALANCE_TGAS_FIELD &&
+      // c.grain_balance != ARCHE_GRAIN_BALANCE_OMUKAI2005 &&  // omukai2005 disabled
+      c.grain_balance != ARCHE_GRAIN_BALANCE_EMITTER_FIELD)
+    throw std::invalid_argument(
+        "grain_balance must be one of ARCHE_GRAIN_BALANCE_*");
+  if (c.photo_reverse_field != ARCHE_PHOTO_REVERSE_FIELD_TGAS &&
+      c.photo_reverse_field != ARCHE_PHOTO_REVERSE_FIELD_MIX)
+    throw std::invalid_argument(
+        "photo_reverse_field must be one of ARCHE_PHOTO_REVERSE_FIELD_*");
+  if (c.h2heat_ncr < ARCHE_H2HEAT_NCR_OMUKAI2000 ||
+      c.h2heat_ncr > ARCHE_H2HEAT_NCR_CASCADE)
+    throw std::invalid_argument("h2heat_ncr must be one of ARCHE_H2HEAT_NCR_*");
+  p.grain_balance = static_cast<arche::GrainBalance>(c.grain_balance);
+  p.photo_reverse_field =
+      static_cast<arche::PhotoReverseField>(c.photo_reverse_field);
+  p.h2heat_ncr = static_cast<arche::H2HeatNcr>(c.h2heat_ncr);
+  p.solver = static_cast<arche::ChemSolver>(c.solver);
+  p.substep_eps = c.substep_eps;
+  p.substep_max_n_nuclei = c.substep_max_n_nuclei;
+  p.cont_emission = static_cast<arche::ContEmission>(c.cont_emission);
+  p.check_dlog_y = c.check_dlog_y;
+  p.check_dlog_T = c.check_dlog_T;
+  p.check_T_min = c.check_T_min;
+  p.check_dlog_T_cold = c.check_dlog_T_cold;
+  p.check_dlog_y_HD = c.check_dlog_y_HD;
+  p.cont_escape = static_cast<arche::ContEscape>(c.cont_escape);
+  p.lw_cross_shield = static_cast<arche::LwCrossShield>(c.lw_cross_shield);
+  p.photo_reverse_levels =
+      static_cast<arche::PhotoReverseLevels>(c.photo_reverse_levels);
+  p.hd_cooling = static_cast<arche::HdCooling>(c.hd_cooling);
+  p.dplus_h2_rate = static_cast<arche::DplusH2Rate>(c.dplus_h2_rate);
   return p;
 }
 
@@ -65,10 +102,15 @@ arche::ChemShielding to_cpp(const ArcheChemShielding& c) {
   s.Nc_OI = c.Nc_OI;
   s.zeta_X = c.zeta_X;
   s.E_X_eV = c.E_X_eV;
+  s.Hm_photodetach = c.Hm_photodetach;
   return s;
 }
 
-void from_cpp(const arche::ChemFullRates& r, ArcheChemFullRates& c) {
+// The rates of a call in a C rates struct (ArcheChemFullRates from
+// ChemFullRates, ArcheChemFullRatesF from ChemFullRatesF: the same member
+// names).
+template <class Rates, class CRates>
+void from_cpp(const Rates& r, CRates& c) {
   c.Lambda_net = r.Lambda_net;
   c.Lambda_line = r.Lambda_line;
   c.Lambda_cnt = r.Lambda_cnt;
@@ -115,6 +157,8 @@ void from_cpp(const arche::ChemFullRates& r, ArcheChemFullRates& c) {
     c.rejections_by_reason[k] = r.status.rejections_by_reason[k];
   c.last_failure_run = r.status.last_failure_run;
   c.last_failure_run_h = r.status.last_failure_run_h;
+  c.check_fallbacks = r.status.check_fallbacks;
+  c.check_fallbacks_failed = r.status.check_fallbacks_failed;
 }
 
 // The ARCHE_SOLVE_* codes are the numeric values of arche::SolveFailure.
@@ -149,6 +193,103 @@ static_assert(
     "ARCHE_SOLVE_* must match arche::SolveFailure");
 static_assert(arche::kSolveFailureCount == ARCHE_SOLVE_COUNT,
               "ARCHE_SOLVE_COUNT must match arche::kSolveFailureCount");
+static_assert(
+    static_cast<int>(arche::MassPerH::Constant) == ARCHE_MASS_PER_H_CONSTANT &&
+        static_cast<int>(arche::MassPerH::Composition) ==
+            ARCHE_MASS_PER_H_COMPOSITION,
+    "ARCHE_MASS_PER_H_* must match arche::MassPerH");
+static_assert(
+    static_cast<int>(arche::ChemSolver::backward_euler_adaptive) ==
+            ARCHE_SOLVER_BACKWARD_EULER_ADAPTIVE &&
+        static_cast<int>(arche::ChemSolver::per_species_substep) ==
+            ARCHE_SOLVER_PER_SPECIES_SUBSTEP &&
+        static_cast<int>(arche::ChemSolver::rosenbrock_rodas3) ==
+            ARCHE_SOLVER_ROSENBROCK_RODAS3 &&
+        static_cast<int>(arche::ChemSolver::backward_euler_one_step_checked) ==
+            ARCHE_SOLVER_BACKWARD_EULER_ONE_STEP_CHECKED,
+    "ARCHE_SOLVER_* must match arche::ChemSolver");
+static_assert(
+    static_cast<int>(arche::Integrator::BackwardEuler) ==
+            ARCHE_INTEGRATOR_BACKWARD_EULER &&
+        static_cast<int>(arche::Integrator::BackwardEulerBDF2) ==
+            ARCHE_INTEGRATOR_BE_BDF2,
+    "ARCHE_INTEGRATOR_* must match arche::Integrator");
+static_assert(
+    static_cast<int>(arche::GrainBalance::TgasField) ==
+            ARCHE_GRAIN_BALANCE_TGAS_FIELD &&
+        // omukai2005 disabled
+        // static_cast<int>(arche::GrainBalance::Omukai2005) ==
+        //     ARCHE_GRAIN_BALANCE_OMUKAI2005 &&
+        static_cast<int>(arche::GrainBalance::EmitterField) ==
+            ARCHE_GRAIN_BALANCE_EMITTER_FIELD,
+    "ARCHE_GRAIN_BALANCE_* must match arche::GrainBalance");
+static_assert(
+    static_cast<int>(arche::PhotoReverseField::Tgas) ==
+            ARCHE_PHOTO_REVERSE_FIELD_TGAS &&
+        static_cast<int>(arche::PhotoReverseField::Mix) ==
+            ARCHE_PHOTO_REVERSE_FIELD_MIX,
+    "ARCHE_PHOTO_REVERSE_FIELD_* must match arche::PhotoReverseField");
+static_assert(
+    static_cast<int>(arche::H2HeatNcr::Omukai2000) ==
+            ARCHE_H2HEAT_NCR_OMUKAI2000 &&
+        static_cast<int>(arche::H2HeatNcr::Lique2015) ==
+            ARCHE_H2HEAT_NCR_LIQUE2015 &&
+        static_cast<int>(arche::H2HeatNcr::Lique2015Extrap) ==
+            ARCHE_H2HEAT_NCR_LIQUE2015_EXTRAP &&
+        static_cast<int>(arche::H2HeatNcr::Lique2015L20) ==
+            ARCHE_H2HEAT_NCR_LIQUE2015_L20 &&
+        static_cast<int>(arche::H2HeatNcr::Cascade) ==
+            ARCHE_H2HEAT_NCR_CASCADE,
+    "ARCHE_H2HEAT_NCR_* must match arche::H2HeatNcr");
+static_assert(
+    static_cast<int>(arche::ContEmission::lte_table) ==
+            ARCHE_CONT_EMISSION_LTE_TABLE &&
+        static_cast<int>(arche::ContEmission::abundances) ==
+            ARCHE_CONT_EMISSION_ABUNDANCES &&
+        static_cast<int>(arche::ContEmission::model_default) ==
+            ARCHE_CONT_EMISSION_MODEL_DEFAULT &&
+        static_cast<int>(arche::ContEmission::abundances_tau) ==
+            ARCHE_CONT_EMISSION_ABUNDANCES_TAU,
+    "ARCHE_CONT_EMISSION_* must match arche::ContEmission");
+static_assert(
+    static_cast<int>(arche::ContEscape::step) == ARCHE_CONT_ESCAPE_STEP &&
+        static_cast<int>(arche::ContEscape::smooth) == ARCHE_CONT_ESCAPE_SMOOTH &&
+        static_cast<int>(arche::ContEscape::model_default) ==
+            ARCHE_CONT_ESCAPE_MODEL_DEFAULT,
+    "ARCHE_CONT_ESCAPE_* must match arche::ContEscape");
+static_assert(
+    static_cast<int>(arche::LwCrossShield::none) == ARCHE_LW_CROSS_SHIELD_NONE &&
+        static_cast<int>(arche::LwCrossShield::wg11) == ARCHE_LW_CROSS_SHIELD_WG11,
+    "ARCHE_LW_CROSS_SHIELD_* must match arche::LwCrossShield");
+static_assert(
+    static_cast<int>(arche::PhotoReverseLevels::lte) ==
+            ARCHE_PHOTO_REVERSE_LEVELS_LTE &&
+        static_cast<int>(arche::PhotoReverseLevels::populations) ==
+            ARCHE_PHOTO_REVERSE_LEVELS_POPULATIONS,
+    "ARCHE_PHOTO_REVERSE_LEVELS_* must match arche::PhotoReverseLevels");
+static_assert(
+    static_cast<int>(arche::HdCooling::lipovka2005) == ARCHE_HD_COOLING_LIPOVKA2005 &&
+        static_cast<int>(arche::HdCooling::ncr) == ARCHE_HD_COOLING_NCR,
+    "ARCHE_HD_COOLING_* must match arche::HdCooling");
+static_assert(
+    static_cast<int>(arche::DplusH2Rate::ga08) == ARCHE_DPLUS_H2_RATE_GA08 &&
+        static_cast<int>(arche::DplusH2Rate::constant) == ARCHE_DPLUS_H2_RATE_CONSTANT &&
+        static_cast<int>(arche::DplusH2Rate::langevin) == ARCHE_DPLUS_H2_RATE_LANGEVIN &&
+        static_cast<int>(arche::DplusH2Rate::faure2024) == ARCHE_DPLUS_H2_RATE_FAURE2024,
+    "ARCHE_DPLUS_H2_RATE_* must match arche::DplusH2Rate");
+
+// An ARCHE_MASS_PER_H_* value as arche::MassPerH; false (and the message for
+// arche_last_error) for any other value.
+bool mass_per_h_from_c(int v, arche::MassPerH& m) {
+  if (v != ARCHE_MASS_PER_H_CONSTANT && v != ARCHE_MASS_PER_H_COMPOSITION) {
+    set_last_error(
+        "mass_per_h must be ARCHE_MASS_PER_H_CONSTANT or "
+        "ARCHE_MASS_PER_H_COMPOSITION");
+    return false;
+  }
+  m = static_cast<arche::MassPerH>(v);
+  return true;
+}
 
 // Map a caught exception to an ARCHE_ERR_* code (and record its message).
 template <class Fn>
@@ -169,6 +310,28 @@ int guarded(Fn&& fn) {
     set_last_error("unknown error");
     return ARCHE_ERR_UNKNOWN;
   }
+}
+
+// A host cell step through the C structs: the C host cell's values in the C++
+// one, and back (y and totals are written through their pointers).
+template <class Real, class CHost, class CRates>
+int step_host(const ArcheModelRuntime* model, ArcheModelCell* cell, CHost* host,
+              double dt, const ArcheChemParams* params,
+              const ArcheChemShielding* shield, CRates* out, bool need_totals) {
+  if (!model || !cell || !host || !host->y || (need_totals && !host->totals) ||
+      !params || !shield)
+    return ARCHE_ERR_NULL;
+  return guarded([&] {
+    arche::HostCell<Real> h{host->y,   host->totals, host->nH,
+                            host->T_K, host->mu,     host->gamma};
+    const arche::ChemFullRatesOf<Real> r =
+        arche::model_step(*reinterpret_cast<const arche::ModelRuntime*>(model),
+                          *reinterpret_cast<arche::ModelCell*>(cell), h, dt,
+                          to_cpp(*params), to_cpp(*shield));
+    host->mu = h.mu;
+    host->gamma = h.gamma;
+    if (out) from_cpp(r, *out);
+  });
 }
 
 }  // namespace
@@ -201,6 +364,25 @@ void arche_chem_params_init(ArcheChemParams* params) {
   params->J_H2 = d.J_H2;
   params->J_H2O = d.J_H2O;
   params->J_tot = d.J_tot;
+  params->mass_per_h = static_cast<int>(d.mass_per_h);
+  params->integrator = static_cast<int>(d.integrator);
+  params->grain_balance = static_cast<int>(d.grain_balance);
+  params->photo_reverse_field = static_cast<int>(d.photo_reverse_field);
+  params->h2heat_ncr = static_cast<int>(d.h2heat_ncr);
+  params->solver = static_cast<int>(d.solver);
+  params->substep_eps = d.substep_eps;
+  params->substep_max_n_nuclei = d.substep_max_n_nuclei;
+  params->cont_emission = static_cast<int>(d.cont_emission);
+  params->check_dlog_y = d.check_dlog_y;
+  params->check_dlog_T = d.check_dlog_T;
+  params->check_T_min = d.check_T_min;
+  params->check_dlog_T_cold = d.check_dlog_T_cold;
+  params->check_dlog_y_HD = d.check_dlog_y_HD;
+  params->cont_escape = static_cast<int>(d.cont_escape);
+  params->lw_cross_shield = static_cast<int>(d.lw_cross_shield);
+  params->photo_reverse_levels = static_cast<int>(d.photo_reverse_levels);
+  params->hd_cooling = static_cast<int>(d.hd_cooling);
+  params->dplus_h2_rate = static_cast<int>(d.dplus_h2_rate);
 }
 void arche_chem_shielding_init(ArcheChemShielding* shield) {
   if (!shield) return;
@@ -219,6 +401,7 @@ void arche_chem_shielding_init(ArcheChemShielding* shield) {
   shield->Nc_OI = d.Nc_OI;
   shield->zeta_X = d.zeta_X;
   shield->E_X_eV = d.E_X_eV;
+  shield->Hm_photodetach = d.Hm_photodetach;
 }
 
 // ── Cell lifecycle ─────────────────────────────────────────────────────────
@@ -487,6 +670,15 @@ void arche_model_cell_reset(ArcheModelCell* cell) {
   if (!cell) return;
   arche::model_cell_reset(*reinterpret_cast<arche::ModelCell*>(cell));
 }
+int arche_model_cell_matches(const ArcheModelRuntime* model,
+                             const ArcheModelCell* cell) {
+  if (!model || !cell) return 0;
+  return arche::model_cell_matches(
+             *reinterpret_cast<const arche::ModelRuntime*>(model),
+             *reinterpret_cast<const arche::ModelCell*>(cell))
+             ? 1
+             : 0;
+}
 double arche_model_mu_from_y(const ArcheModelCell* cell) {
   if (!cell) return std::numeric_limits<double>::quiet_NaN();
   return arche::model_mu_from_y(
@@ -502,13 +694,57 @@ double arche_model_T_from_e(const ArcheModelCell* cell, double e_cgs) {
   return arche::model_T_from_e(*reinterpret_cast<const arche::ModelCell*>(cell),
                                e_cgs);
 }
+double arche_model_e_from_T(const ArcheModelCell* cell, double T_K) {
+  if (!cell) return std::numeric_limits<double>::quiet_NaN();
+  return arche::model_e_from_T(*reinterpret_cast<const arche::ModelCell*>(cell),
+                               T_K);
+}
+double arche_model_mass_per_h(const ArcheModelCell* cell, int mass_per_h) {
+  arche::MassPerH m;
+  if (!cell || !mass_per_h_from_c(mass_per_h, m))
+    return std::numeric_limits<double>::quiet_NaN();
+  return arche::model_mass_per_h(
+      *reinterpret_cast<const arche::ModelCell*>(cell), m);
+}
+double arche_model_mu_from_y_mass_per_h(const ArcheModelCell* cell,
+                                        int mass_per_h) {
+  arche::MassPerH m;
+  if (!cell || !mass_per_h_from_c(mass_per_h, m))
+    return std::numeric_limits<double>::quiet_NaN();
+  return arche::model_mu_from_y(
+      *reinterpret_cast<const arche::ModelCell*>(cell), m);
+}
+double arche_model_gamma_from_y_mass_per_h(const ArcheModelCell* cell,
+                                           double T_K, int mass_per_h) {
+  arche::MassPerH m;
+  if (!cell || !mass_per_h_from_c(mass_per_h, m))
+    return std::numeric_limits<double>::quiet_NaN();
+  return arche::model_gamma_from_y(
+      *reinterpret_cast<const arche::ModelCell*>(cell), T_K, m);
+}
+double arche_model_T_from_e_mass_per_h(const ArcheModelCell* cell,
+                                       double e_cgs, int mass_per_h) {
+  arche::MassPerH m;
+  if (!cell || !mass_per_h_from_c(mass_per_h, m))
+    return std::numeric_limits<double>::quiet_NaN();
+  return arche::model_T_from_e(*reinterpret_cast<const arche::ModelCell*>(cell),
+                               e_cgs, m);
+}
+double arche_model_e_from_T_mass_per_h(const ArcheModelCell* cell, double T_K,
+                                       int mass_per_h) {
+  arche::MassPerH m;
+  if (!cell || !mass_per_h_from_c(mass_per_h, m))
+    return std::numeric_limits<double>::quiet_NaN();
+  return arche::model_e_from_T(*reinterpret_cast<const arche::ModelCell*>(cell),
+                               T_K, m);
+}
 ArcheMagneticDiffusivities arche_model_resistivity(const ArcheModelCell* cell,
                                                    double T_K, double B_G) {
   constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
-  if (!cell) return ArcheMagneticDiffusivities{kNaN, kNaN};
+  if (!cell) return ArcheMagneticDiffusivities{kNaN, kNaN, kNaN};
   const arche::MagneticDiffusivities d = arche::model_resistivity(
       *reinterpret_cast<const arche::ModelCell*>(cell), T_K, B_G);
-  return ArcheMagneticDiffusivities{d.eta_O, d.eta_A};
+  return ArcheMagneticDiffusivities{d.eta_O, d.eta_A, d.eta_H};
 }
 int arche_model_step(const ArcheModelRuntime* model, ArcheModelCell* cell,
                      double dt, const ArcheChemParams* params,
@@ -522,6 +758,70 @@ int arche_model_step(const ArcheModelRuntime* model, ArcheModelCell* cell,
                           to_cpp(*params), to_cpp(*shield));
     if (out) from_cpp(r, *out);
   });
+}
+
+static_assert(ARCHE_N_ELEMENT_TOTALS == arche::kNumElementTotals,
+              "ARCHE_N_ELEMENT_TOTALS must equal arche::kNumElementTotals");
+
+int arche_model_cell_element_totals(const ArcheModelRuntime* model,
+                                    const ArcheModelCell* cell, double* totals) {
+  if (!model || !cell || !totals) return ARCHE_ERR_NULL;
+  return guarded([&] {
+    arche::model_cell_element_totals(
+        *reinterpret_cast<const arche::ModelRuntime*>(model),
+        *reinterpret_cast<const arche::ModelCell*>(cell), totals);
+  });
+}
+int arche_model_cell_set_y_float(const ArcheModelRuntime* model,
+                                 ArcheModelCell* cell, const float* y,
+                                 const float* totals) {
+  if (!model || !cell || !y || !totals) return ARCHE_ERR_NULL;
+  return guarded([&] {
+    arche::model_cell_set_y_float(
+        *reinterpret_cast<const arche::ModelRuntime*>(model),
+        *reinterpret_cast<arche::ModelCell*>(cell), y, totals);
+  });
+}
+int arche_model_cell_get_y_float(const ArcheModelRuntime* model,
+                                 const ArcheModelCell* cell, float* y,
+                                 float* totals) {
+  if (!model || !cell || !y || !totals) return ARCHE_ERR_NULL;
+  return guarded([&] {
+    arche::model_cell_get_y_float(
+        *reinterpret_cast<const arche::ModelRuntime*>(model),
+        *reinterpret_cast<const arche::ModelCell*>(cell), y, totals);
+  });
+}
+
+int arche_model_element_totals_f(const ArcheModelRuntime* model, const float* y,
+                                 float* totals) {
+  if (!model || !y || !totals) return ARCHE_ERR_NULL;
+  return guarded([&] {
+    arche::model_element_totals(
+        *reinterpret_cast<const arche::ModelRuntime*>(model), y, totals);
+  });
+}
+int arche_model_element_totals_d(const ArcheModelRuntime* model,
+                                 const double* y, double* totals) {
+  if (!model || !y || !totals) return ARCHE_ERR_NULL;
+  return guarded([&] {
+    arche::model_element_totals(
+        *reinterpret_cast<const arche::ModelRuntime*>(model), y, totals);
+  });
+}
+int arche_model_step_host_f(const ArcheModelRuntime* model,
+                            ArcheModelCell* cell, ArcheHostCellF* host,
+                            double dt, const ArcheChemParams* params,
+                            const ArcheChemShielding* shield,
+                            ArcheChemFullRatesF* out) {
+  return step_host<float>(model, cell, host, dt, params, shield, out, true);
+}
+int arche_model_step_host_d(const ArcheModelRuntime* model,
+                            ArcheModelCell* cell, ArcheHostCellD* host,
+                            double dt, const ArcheChemParams* params,
+                            const ArcheChemShielding* shield,
+                            ArcheChemFullRates* out) {
+  return step_host<double>(model, cell, host, dt, params, shield, out, false);
 }
 
 const char* arche_last_error(void) { return g_last_error.c_str(); }

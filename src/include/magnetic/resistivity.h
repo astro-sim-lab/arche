@@ -6,11 +6,12 @@
 // resistivity.h — Ohmic and ambipolar magnetic diffusivities from a cell's
 // abundances
 //
-// eta_O and eta_A [cm^2 s^-1] of a weakly ionised gas whose charged particles
+// eta_O, eta_A and eta_H [cm^2 s^-1] of a weakly ionised gas whose charged particles
 // collide with the neutrals H, H2 and He (Wardle & Ng 1999; Nakauchi, Omukai &
 // Susa 2021, eqs. 37-39):
 //   eta_O = c^2 / (4 pi sigma_O),
 //   eta_A = c^2 / (4 pi) * [sigma_P / (sigma_P^2 + sigma_H^2) - 1 / sigma_O],
+//   eta_H = c^2 / (4 pi) * sigma_H / (sigma_P^2 + sigma_H^2),
 //   sigma_O = sum_nu g_nu,             g_nu = n_nu q_nu^2 tau_nu / m_nu,
 //   sigma_P = sum_nu p_nu,             p_nu = g_nu / (1 + beta_nu^2),
 //   sigma_H = (c/B) sum_nu q_nu n_nu / (1 + beta_nu^2),
@@ -29,17 +30,37 @@
 // which is P^2 Var_p(beta) with P = sigma_P, Var_p the p-weighted variance of
 // beta and <beta>_p = -sigma_H / P its mean.  Hence
 //   eta_A = eta_O * Var_p(beta) / (1 + <beta>_p^2),
-// with Var_p summed about <beta>_p, every term non-negative.  The identities
-// hold for a neutral composition; a charge residual of the input enters
-// sigma_H as -w (c/B) sum_nu q_nu n_nu.
+// with Var_p summed about <beta>_p, every term non-negative.  The Hall
+// diffusivity is written with the same mean, sigma_H = -P <beta>_p, as
+//   eta_H = -c^2 / (4 pi) * <beta>_p / (P (1 + <beta>_p^2)),
+// which does not form P^2.
+//
+// Sign of eta_H.  eta_H has the sign of sigma_H, and sigma_H is the expression
+// above, (c/B) sum_nu q_nu n_nu r_nu with the signed charge q_nu and B >= 0
+// the field strength; it does not depend on the sign of beta_nu, which enters
+// only as beta_nu^2.  eta_H > 0 where the positive charges are the less
+// magnetised ones (r_nu of the positive charges above that of the negative
+// ones, e.g. unmagnetised ions and magnetised electrons) and eta_H < 0 in the
+// opposite case.  Reversing B flips the sign of sigma_H and eta_H and leaves
+// eta_O and eta_A unchanged; the input is the field strength B_G >= 0, so the
+// sign is that of the field along the axis the formulas above refer to.
+//
+// The identities above hold for a neutral composition; a charge residual of
+// the input enters sigma_H as -w (c/B) sum_nu q_nu n_nu.
 //
 // Charged particles: every species of the model with a non-zero charge
 // (core/species_composition.h), with its catalog mass (core/species_catalog.h,
-// times m_p).  The grain charge states (composition::grain_count == 1) are
-// spread over the MRN size distribution of the metal_grain network
+// times the atomic mass constant m_u).  The grain charge states
+// (composition::grain_count == 1) are spread over the MRN size distribution of
+// the metal_grain network
 // (core/species_index.h: n(a) ~ a^-3.5 on [a_min, a_mid], a^-5.5 on
 // [a_mid, a_max]; 15 + 5 bins equally spaced in ln a), each bin represented by
 // its centre radius a_k with mass (4/3) pi a_k^3 rho_gr, rho_gr = 3 g cm^-3.
+// The diffusivities hardly depend on rho_gr: a grain is much heavier than the
+// neutrals, so tau / m -> 1 / sum_n rho_n <sigma v> and the grain mass cancels
+// from g and beta up to terms of order m_n / m <= 4e-6 (He on the smallest bin);
+// with the mean bulk density of the dust (1.76 g cm^-3, cooling/grain.h,
+// grain_bulk_density) they change by <= 8e-7 dex in metal collapses.
 // The fraction of grains in a bin is the exact integral of n(a) over the bin
 // divided by the integral over [a_min, a_max] (the fractions sum to 1); the
 // fraction is the same for every charge state.
@@ -65,6 +86,7 @@
 #include <cstdlib>
 #include <limits>
 
+#include "core/finite.h"  // arche::is_finite, is_nan, is_inf (finite-math-only safe)
 #include "core/species_catalog.h"
 #include "core/species_composition.h"
 #include "core/species_index.h"
@@ -74,10 +96,11 @@
 namespace arche {
 namespace magnetic {
 
-// Ohmic and ambipolar diffusivities [cm^2 s^-1].
+// Ohmic, ambipolar and Hall diffusivities [cm^2 s^-1]; eta_H is signed.
 struct Diffusivities {
   double eta_O = std::numeric_limits<double>::quiet_NaN();
   double eta_A = std::numeric_limits<double>::quiet_NaN();
+  double eta_H = std::numeric_limits<double>::quiet_NaN();
 };
 
 // Rate coefficients of the tabulated pairs.  A policy with the same static
@@ -164,7 +187,7 @@ struct Carriers {
   Carriers() {
     for (int k = 0; k < kNNeutral; ++k) {
       n_idx[k] = Species::local(kNeutralIds[k]);
-      n_mass[k] = species_mass(kNeutralIds[k]) * phys::m_p;
+      n_mass[k] = species_mass(kNeutralIds[k]) * phys::m_u;
     }
     for (int i = 0; i < Model::N_sp; ++i) {
       const SpId id = Species::canonical(i);
@@ -178,7 +201,7 @@ struct Carriers {
       Gas& g = gas[n_gas++];
       g.idx = i;
       g.q = q;
-      g.m = species_mass(id) * phys::m_p;
+      g.m = species_mass(id) * phys::m_u;
       for (int k = 0; k < kNNeutral; ++k) {
         const double mu = g.m * n_mass[k] / (g.m + n_mass[k]);
         g.pair[k] = mt_pair_index(id, kNeutralIds[k]);
@@ -233,23 +256,29 @@ const Carriers<Model>& carriers() {
 }  // namespace detail
 
 // ---------------------------------------------------------------------------
-// diffusivities — eta_O and eta_A of one cell.
+// diffusivities — eta_O, eta_A and eta_H of one cell.
 //   y    abundances per H nucleus, in Model's local species order
 //   nH   H-nucleus number density [cm^-3]
 //   T_K  gas temperature [K]
 //   B_G  magnetic field strength [G]
-// Quiet NaN for both unless nH and T_K are positive and finite and B_G is
+// Quiet NaN for all three unless nH and T_K are positive and finite and B_G is
 // non-negative and finite, and also when a charged particle is present but
 // none of H, H2 and He is (no collision time).  With no charged particle
-// (sigma_O = 0) eta_O = inf, and eta_A = inf for B_G > 0.  eta_A = 0 for
-// B_G = 0.
+// (sigma_O = 0) eta_O = inf, eta_A = inf for B_G > 0, and eta_H = 0.
+// eta_A = eta_H = 0 for B_G = 0: with charge neutrality sigma_H -> 0 as B -> 0
+// (the Hall term is odd in B), while sigma_P -> sigma_O.  eta_H = 0 also if
+// sigma_P underflows to 0 for B_G > 0 (eta_A = inf there).
+// eta_H = 0 with no charged particle is a choice: sigma_H = sigma_P = 0 makes
+// sigma_H / (sigma_P^2 + sigma_H^2) indeterminate: as the charge density goes
+// to 0, |eta_H| -> inf with an undetermined sign, so 0 is a convention, not a
+// limit.
 // ---------------------------------------------------------------------------
 template <class Model, class PairRates = TabulatedRates>
 Diffusivities diffusivities(const double* y, double nH, double T_K,
                             double B_G) noexcept {
   Diffusivities out;
-  if (!(nH > 0.0) || !std::isfinite(nH) || !(T_K > 0.0) ||
-      !std::isfinite(T_K) || !(B_G >= 0.0) || !std::isfinite(B_G))
+  if (!(nH > 0.0) || !arche::is_finite(nH) || !(T_K > 0.0) ||
+      !arche::is_finite(T_K) || !(B_G >= 0.0) || !arche::is_finite(B_G))
     return out;
   using detail::kNNeutral;
   const detail::Carriers<Model>& cr = detail::carriers<Model>();
@@ -315,11 +344,13 @@ Diffusivities diffusivities(const double* y, double nH, double T_K,
   if (!(sigma_O > 0.0)) {
     out.eta_O = kInf;
     out.eta_A = B_G > 0.0 ? kInf : 0.0;
+    out.eta_H = 0.0;
     return out;
   }
   out.eta_O = kC2Over4Pi / sigma_O;
   if (!(B_G > 0.0)) {
     out.eta_A = 0.0;
+    out.eta_H = 0.0;
     return out;
   }
 
@@ -342,6 +373,7 @@ Diffusivities diffusivities(const double* y, double nH, double T_K,
   }
   if (!(P > 0.0)) {
     out.eta_A = kInf;
+    out.eta_H = 0.0;
     return out;
   }
   // |h|-weighted median of r (carriers ordered by |beta|).
@@ -372,6 +404,8 @@ Diffusivities diffusivities(const double* y, double nH, double T_K,
   }
   var /= P;
   out.eta_A = out.eta_O * var / (1.0 + mean * mean);
+  // c^2/(4 pi) sigma_H / (P^2 + sigma_H^2) with sigma_H = -P mean.
+  out.eta_H = -kC2Over4Pi * mean / (P * (1.0 + mean * mean));
   return out;
 }
 

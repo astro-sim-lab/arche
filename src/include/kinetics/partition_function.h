@@ -14,20 +14,22 @@
 // ---------------------------------------------------------------------------
 // partition_function.h — generic partition-function primitives.
 //
-// Interpolators and H2 internal-energy / partition data shared by every model,
-// plus the PfProvider abstraction that expresses a single species' partition
-// function uniformly as one of four kinds: a constant, an analytic fit, a
-// 32-point BC16 table, or a tabulated (T, Q) numeric table.  Model layers build
-// per-species provider tables on top of this primitive set (see
-// models/<model>/partition_function_*.h), so the physical forms live in one
-// place and every model reads them through the same evaluator.
+// Interpolators shared by every model, plus the PfProvider abstraction that
+// expresses a single species' partition function uniformly as one of four
+// kinds: a constant, an analytic fit, a 32-point BC16 table, or a tabulated
+// (T, Q) numeric table.  Model layers build per-species provider tables on top
+// of this primitive set (see models/<model>/partition_function_*.h), so the
+// physical forms live in one place and every model reads them through the same
+// evaluator.
 //
 // Sources:
 //   P09   = Pagano+09
-//   BC16  = Barklem & Collet 2016 (diatomic, 32-point hardcoded table)
+//   BC16  = Barklem & Collet 2016 (atoms and diatomics, 32-point hardcoded
+//           tables, cubic spline in log10 Q vs log10 T as BC16 recommend)
 //   PJ16  = Popovas & Jorgensen 2016 (H2 polynomial fits)
-//   BFM89 = Borysow, Frommhold & Moraldi 1989 (H2 energy levels)
 //   HITRAN / ExoMol — tabulated data read as numeric tables.
+//
+// Outside the range of its source, every form is held at its end value.
 // ---------------------------------------------------------------------------
 
 namespace arche {
@@ -49,86 +51,89 @@ inline double pf_interp(const std::vector<std::pair<double, double>>& tab,
   return (1.0 - t) * lo->second + t * it->second;
 }
 
-// BC16 32-point temperature grid (shared by H2+, HeH+, Li, LiH)
+// BC16 32-point temperature grid [K]: the T >= 1 K part of the 42-point grid
+// of BC16 Tables 6 and 8.
 constexpr std::array<double, 32> kTBC = {
     1.0,    1.3,    1.7,    2.0,    3.0,    5.0,    7.0,    10.0,
     15.0,   20.0,   30.0,   50.0,   70.0,   100.0,  130.0,  170.0,
     200.0,  250.0,  300.0,  500.0,  700.0,  1000.0, 1500.0, 2000.0,
     3000.0, 4000.0, 5000.0, 6000.0, 7000.0, 8000.0, 9000.0, 10000.0};
 
-// Linear interpolation on the 32-point BC16 table
-inline double bc16_interp(const std::array<double, 32>& ytab, double T_K) {
-  int ms = 31;
-  for (int i = 0; i < 32; ++i) {
-    if (T_K <= kTBC[i]) {
-      ms = i;
-      break;
-    }
+// A BC16 table prepared for cubic-spline interpolation of y = log10 Q in
+// x = log10 T, with not-a-knot end conditions.  m holds d2y/dx2 at the nodes.
+struct Bc16Spline {
+  std::array<double, 32> x{};
+  std::array<double, 32> y{};
+  std::array<double, 32> m{};
+};
+
+// Build the spline of one 32-point BC16 table (values on the kTBC grid).
+inline Bc16Spline make_bc16_spline(const std::array<double, 32>& q) {
+  constexpr int n = 32;
+  Bc16Spline s;
+  for (int i = 0; i < n; ++i) {
+    s.x[i] = std::log10(kTBC[i]);
+    s.y[i] = std::log10(q[i]);
   }
-  if (ms == 0) ms = 1;
-  double t = (T_K - kTBC[ms - 1]) / (kTBC[ms] - kTBC[ms - 1]);
-  return (1.0 - t) * ytab[ms - 1] + t * ytab[ms];
+  std::array<double, n - 1> h{};
+  for (int i = 0; i < n - 1; ++i) h[i] = s.x[i + 1] - s.x[i];
+
+  // Tridiagonal system for m[1..n-2]: row k = i - 1 for interior node i.
+  // Not-a-knot (d3y/dx3 continuous at nodes 1 and n-2) eliminates m[0] and
+  // m[n-1]:  m[0] = ((h0+h1) m1 - h0 m2) / h1, and symmetrically at the end.
+  constexpr int nk = n - 2;
+  std::array<double, nk> a{}, b{}, c{}, r{};
+  for (int i = 1; i <= n - 2; ++i) {
+    const int k = i - 1;
+    a[k] = h[i - 1];
+    b[k] = 2.0 * (h[i - 1] + h[i]);
+    c[k] = h[i];
+    r[k] =
+        6.0 * ((s.y[i + 1] - s.y[i]) / h[i] - (s.y[i] - s.y[i - 1]) / h[i - 1]);
+  }
+  b[0] += h[0] * (h[0] + h[1]) / h[1];
+  c[0] -= h[0] * h[0] / h[1];
+  b[nk - 1] += h[n - 2] * (h[n - 2] + h[n - 3]) / h[n - 3];
+  a[nk - 1] -= h[n - 2] * h[n - 2] / h[n - 3];
+
+  // Thomas algorithm.
+  for (int k = 1; k < nk; ++k) {
+    const double w = a[k] / b[k - 1];
+    b[k] -= w * c[k - 1];
+    r[k] -= w * r[k - 1];
+  }
+  s.m[nk] = r[nk - 1] / b[nk - 1];
+  for (int k = nk - 2; k >= 0; --k)
+    s.m[k + 1] = (r[k] - c[k] * s.m[k + 2]) / b[k];
+  s.m[0] = ((h[0] + h[1]) * s.m[1] - h[0] * s.m[2]) / h[1];
+  s.m[n - 1] =
+      ((h[n - 2] + h[n - 3]) * s.m[n - 2] - h[n - 2] * s.m[n - 3]) / h[n - 3];
+  return s;
 }
 
-// H2 vibrational+rotational energy levels, BFM 1989 (ApJ 336,495) eq.(A11)
-// Returns E[K] for vibrational quantum number iv and rotational quantum J.
-inline double E_H2_BFM(int iv, int J) {
-  constexpr double Ev0 = 0.38496, Ev1 = -0.04609, Ev2 = 0.00178, Ev3 = -7.0e-5,
-                   Ev4 = 2.9511e-6;
-  constexpr double Bv0 = 54.438, Bv1 = 4.6063, Bv2 = -2.0050, Bv3 = 0.19260,
-                   Bv4 = -6.2953e-3;
-  constexpr double Dv0 = -0.72593, Dv1 = 5.9990, Dv2 = -1.5187, Dv3 = 0.12721,
-                   Dv4 = -3.3391e-3;
-  constexpr double Fv0 = -12.662, Fv1 = 20.047, Fv2 = -4.7873, Fv3 = 0.36900,
-                   Fv4 = -9.003e-3;
-  constexpr double Gv0 = -24.006, Gv1 = 33.989, Gv2 = -7.6841, Gv3 = 0.52413,
-                   Gv4 = -1.1297e-2;
-  constexpr double Hv0 = -22.384, Hv1 = 31.150, Hv2 = -6.6139, Hv3 = 0.39226,
-                   Hv4 = -9.496e-3;
-  constexpr double Ov0 = -10.541, Ov1 = 14.746, Ov2 = -2.9476, Ov3 = 0.16016,
-                   Ov4 = -6.5005e-3;
-  constexpr double Pv0 = -2.0021, Pv1 = 2.8400, Pv2 = -0.54654, Pv3 = 0.031636,
-                   Pv4 = -2.4398e-3;
-
-  double vv = iv + 0.5;
-  double vv2 = vv * vv, vv3 = vv2 * vv, vv4 = vv3 * vv;
-  double Ev = Ev0 + Ev1 * vv + Ev2 * vv2 + Ev3 * vv3 + Ev4 * vv4;
-  double Bv = Bv0 + Bv1 * vv + Bv2 * vv2 + Bv3 * vv3 + Bv4 * vv4;
-  double Dv = Dv0 + Dv1 * vv + Dv2 * vv2 + Dv3 * vv3 + Dv4 * vv4;
-  double Fv = Fv0 + Fv1 * vv + Fv2 * vv2 + Fv3 * vv3 + Fv4 * vv4;
-  double Gv = Gv0 + Gv1 * vv + Gv2 * vv2 + Gv3 * vv3 + Gv4 * vv4;
-  double Hv = Hv0 + Hv1 * vv + Hv2 * vv2 + Hv3 * vv3 + Hv4 * vv4;
-  double Ov = Ov0 + Ov1 * vv + Ov2 * vv2 + Ov3 * vv3 + Ov4 * vv4;
-  double Pv = Pv0 + Pv1 * vv + Pv2 * vv2 + Pv3 * vv3 + Pv4 * vv4;
-
-  double rrot = static_cast<double>(J * (J + 1));
-  return 1.43879 *
-         (-Ev * 1e5 + Bv * rrot - Dv * 1e-2 * rrot * rrot +
-          Fv * 1e-5 * rrot * rrot * rrot -
-          Gv * 1e-8 * rrot * rrot * rrot * rrot +
-          Hv * 1e-11 * rrot * rrot * rrot * rrot * rrot -
-          Ov * 1e-14 * rrot * rrot * rrot * rrot * rrot * rrot +
-          Pv * 1e-17 * rrot * rrot * rrot * rrot * rrot * rrot * rrot);
+// The abscissa of a BC16 table at T_K: log10 T, with T held inside 1–1e4 K.
+inline double bc16_x(double T_K) {
+  return std::log10(std::min(std::max(T_K, kTBC.front()), kTBC.back()));
 }
 
-// H2 partition function (equilibrium ortho/para 1:3).
-inline double H2_pf(double T_K) {
-  constexpr int iv_max = 5, j_max = 25;
-  double ET[iv_max + 1][j_max + 1];
-  for (int iv = 0; iv <= iv_max; ++iv)
-    for (int j = 0; j <= j_max; ++j) ET[iv][j] = E_H2_BFM(iv, j);
+// Evaluate a BC16 table at x = bc16_x(T_K) (the tables share it at one temperature).
+inline double bc16_interp_x(const Bc16Spline& s, double x) {
+  // Interval [x_lo, x_lo+1] containing x.
+  int lo =
+      static_cast<int>(std::upper_bound(s.x.begin() + 1, s.x.end() - 1, x) -
+                       s.x.begin()) -
+      1;
+  const double hh = s.x[lo + 1] - s.x[lo];
+  const double A = (s.x[lo + 1] - x) / hh, B = 1.0 - A;
+  const double y = A * s.y[lo] + B * s.y[lo + 1] +
+                   ((A * A * A - A) * s.m[lo] + (B * B * B - B) * s.m[lo + 1]) *
+                       hh * hh / 6.0;
+  return std::pow(10.0, y);
+}
 
-  const double ET_diss = 5.196e4;
-  double z_p = 0.0, z_o = 0.0;
-  for (int iv = 0; iv <= iv_max; ++iv)
-    for (int j = 0; j <= j_max; ++j)
-      if (ET[iv][j] - ET[0][0] <= ET_diss) {
-        if (j % 2 == 0)
-          z_p += (2 * j + 1) * std::exp(-(ET[iv][j] - ET[0][0]) / T_K);
-        else
-          z_o += (2 * j + 1) * std::exp(-(ET[iv][j] - ET[0][1]) / T_K);
-      }
-  return 0.25 * z_p + 0.75 * z_o;
+// Evaluate a BC16 table.  Outside 1–1e4 K, Q is held at its end value.
+inline double bc16_interp(const Bc16Spline& s, double T_K) {
+  return bc16_interp_x(s, bc16_x(T_K));
 }
 
 }  // namespace detail
@@ -140,10 +145,10 @@ inline double H2_pf(double T_K) {
 //   Constant     — temperature-independent value (e.g. e-, H+, He).
 //   Analytic     — a closed-form fit f(T_K) (e.g. the H multi-level sum, the
 //                  piecewise H2 polynomial).
-//   Bc16         — interpolation on a 32-point BC16 table over the kTBC grid.
+//   Bc16         — spline interpolation of a 32-point BC16 table over the
+//                  kTBC grid.
 //   NumericTable — interpolation on a per-species tabulated (T, Q) vector,
-//                  scaled by `divisor` (nuclear-spin degeneracy removal) and
-//                  optionally floored at 1.0.
+//                  scaled by `divisor` (nuclear-spin degeneracy removal).
 //
 // pf_eval() evaluates a descriptor; the four factory helpers below build one.
 // Each kind evaluates its formula in a fixed operation order.
@@ -152,11 +157,10 @@ enum class PfKind { Constant, Analytic, Bc16, NumericTable };
 
 struct PfProvider {
   PfKind kind = PfKind::Constant;
-  double constant = 1.0;                         // Constant
-  double (*analytic)(double T_K) = nullptr;      // Analytic
-  const std::array<double, 32>* bc16 = nullptr;  // Bc16 (uses kTBC grid)
-  double divisor = 1.0;                          // NumericTable scaling
-  bool floor_one = false;                        // NumericTable floor at 1.0
+  double constant = 1.0;                     // Constant
+  double (*analytic)(double T_K) = nullptr;  // Analytic
+  const detail::Bc16Spline* bc16 = nullptr;  // Bc16 (uses kTBC grid)
+  double divisor = 1.0;                      // NumericTable scaling
 };
 
 inline PfProvider pf_const(double c) {
@@ -171,17 +175,16 @@ inline PfProvider pf_analytic(double (*f)(double)) {
   p.analytic = f;
   return p;
 }
-inline PfProvider pf_bc16(const std::array<double, 32>* table) {
+inline PfProvider pf_bc16(const detail::Bc16Spline* table) {
   PfProvider p;
   p.kind = PfKind::Bc16;
   p.bc16 = table;
   return p;
 }
-inline PfProvider pf_numeric(double divisor, bool floor_one = false) {
+inline PfProvider pf_numeric(double divisor) {
   PfProvider p;
   p.kind = PfKind::NumericTable;
   p.divisor = divisor;
-  p.floor_one = floor_one;
   return p;
 }
 
@@ -197,10 +200,8 @@ inline double pf_eval(const PfProvider& p, double T_K,
       return p.analytic(T_K);
     case PfKind::Bc16:
       return detail::bc16_interp(*p.bc16, T_K);
-    case PfKind::NumericTable: {
-      double raw = detail::pf_interp(table, T_K) / p.divisor;
-      return p.floor_one ? std::max(1.0, raw) : raw;
-    }
+    case PfKind::NumericTable:
+      return detail::pf_interp(table, T_K) / p.divisor;
   }
   return 1.0;
 }

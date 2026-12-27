@@ -5,10 +5,15 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 
+#include "core/finite.h"  // arche::is_finite, is_nan, is_inf (finite-math-only safe)
+#include "kinetics/hydrogen_excitation.h"
 #include "kinetics/reaction_index.h"
+#include "core/exp_range.h"
 #include "core/state.h"
 #include "kinetics/partition_function.h"
+#include "cooling/gas_opacity.h"  // gas_planck_means (ContEmission::abundances_tau)
 #include "kinetics/rates.h"
 #include "kinetics/topology.h"
 #include "model_traits.h"
@@ -41,6 +46,220 @@
 namespace arche {
 
 // ---------------------------------------------------------------------------
+// apply_photo_reverse_mix — PhotoReverseField::Mix (core/state.h) for the
+// metal_grain reaction table, through the rate sink of metal_base_rates (so it
+// acts on the reactions the sink keeps).  Called right after
+// compute_reverse_loop_into, which has written the Tgas reverse of every
+// photon-emitting reaction (p3 == IDX_PHOTON) of the standard block,
+//     k_rev = e1 k_f(T) K(T),  e1 = field_dilution(tau_cnt),
+// i.e. the photodestruction rate in a field e1 B(T).  Mix replaces the
+// source B(T) by the source function of what emits,
+//     [kappa_gas B(T) + kappa_gr B(T_gr)] / (kappa_gas + kappa_gr),
+// kappa_gas = eval_opacity(T, rho) and kappa_gr = kp_gr(rho, T_gr) x grain
+// amount (the two opacities of tau_cnt).  The photodestruction rate in a
+// field B(T_r) is taken as k_f(T_r) K(T_r), the detailed-balance reverse at
+// T_r; this assumes that the rate depends on the radiation temperature only
+// (exact for a photodetachment or photoionisation cross-section that does
+// not depend on the gas state; for a molecule it puts the internal levels at
+// T_r instead of T).  Then
+//     k_rev = (1 - w_gr) k_rev(Tgas) + w_gr e1 k_f(T_gr) K(T_gr),
+//     w_gr = kappa_gr / (kappa_gas + kappa_gr).
+// Only the photon reactions are evaluated at T_gr: the forward laws
+// (compute_HHeD_rates, compute_metal_rates, compute_Li_rates,
+// compute_KNaMg_rates, i.e. the slots 0..829 that hold every photon-emitting
+// reaction of the metal table) and the partition functions at T_gr, and
+// the equilibrium constants of the photon rows; no grain-surface rates and no
+// reverse of the other rows.
+//   * Nothing changes (bit for bit) when T_gr == T (the field is then B(T)),
+//     tau_cnt = 0 (the reverse is 0), kappa_gr = 0, or a row's forward
+//     coefficient at T is 0 (its reverse stays 0, e.g. a reaction switched
+//     off).  T_gr > T (grains heated above the gas, e.g. by the CMB at high
+//     redshift or by an external field) takes the same formula.
+//   * The forward laws are fits for the gas temperature range; at T_gr they
+//     may leave their range.  A term k_f(T_gr) K(T_gr) that is not finite and
+//     positive is taken as 0 (K(T_gr) contains exp(-dE / k_B T_gr), which is
+//     already 0 in double precision for dE / k_B T_gr > 745).  Where T_gr <
+//     T the term is also bounded by the Tgas reverse k_f(T) K(T): B_nu(T_gr)
+//     < B_nu(T) at every frequency, so a photodestruction rate whose
+//     cross-section does not depend on the gas state cannot be larger in the
+//     cooler field.  This bound removes a finite but extrapolated value of a
+//     fit below its range.
+//   * Approximations: the weights w_gr, w_gas and tau use grey (Planck-mean)
+//     opacities, not the opacities at the frequencies of a given
+//     cross-section (e.g. above the 0.75 eV threshold of H- photodetachment).
+//     T_gr is the grain temperature of the evaluation (params.T_gr_K, set by
+//     integ::base_rates from the continuum solve at this T), and kappa_gr and
+//     tau_cnt are the values metal_base_rates computes from it.
+//   * The source function is that of GrainBalance::EmitterField, but the
+//     dilution is not: the photon reverses keep 1 - exp(-tau) (accurate in
+//     the optically thin limit, where the field is proportional to tau), the
+//     grain balance uses 1 - beta, the reabsorbed fraction implied by the
+//     escape fraction of the cooling.  The two are different approximations
+//     of the internal field, not one field.
+// ---------------------------------------------------------------------------
+template <class K, class WantSp>
+inline void apply_photo_reverse_mix(
+    K& k_rxn, double nH, double T_K, double tau_cnt, double kappa_gas,
+    double kappa_gr, const ChemParams& params, const MetalGrainTable& tbl,
+    WantSp want_sp,
+    const hydrogen_excitation::AtomicFractions* h_levels = nullptr,
+    bool emissivity_mix = false) {
+  constexpr int N_sp = metal_grain::N_sp;
+  constexpr int N_react = metal_grain::N_react;
+  constexpr int IDX_PH = MetalGrainTable::IDX_PHOTON;
+  if (!emissivity_mix && params.photo_reverse_field != PhotoReverseField::Mix) return;
+  const double T_r = params.T_gr_K;
+  if (T_r == T_K || tau_cnt <= 0.0) return;
+  const double kappa_sum = kappa_gas + kappa_gr;
+  if (!(kappa_gr > 0.0) || !(kappa_sum > 0.0)) return;
+  const double w_gr = kappa_gr / kappa_sum;
+  const double ln_e1 = std::log(field_dilution(tau_cnt));
+
+  // The photon rows the loop below takes (kept by the sink, forward coefficient
+  // at T nonzero): only their forward coefficients at T_r and the partition
+  // functions of their species are needed.  The forward laws read no other slot,
+  // so each of those coefficients is the value of the law however many others
+  // are evaluated.
+  static thread_local std::array<int, 2 * N_react> map_r = [] {
+    std::array<int, 2 * N_react> m;
+    m.fill(-1);
+    return m;
+  }();
+  static thread_local std::array<double, 2 * N_react> k_r;
+  std::array<int, 830> rows;
+  int n_rows = 0;
+  std::array<bool, N_sp + 3> used{};
+  const int* const kept = k_rxn.kept_rows();
+  const int n_iter = kept ? k_rxn.n_kept_rows() : metal_grain::loop::n_std;
+  for (int it = 0; it < n_iter; ++it) {
+    const int ire = kept ? kept[it] : it;
+    const auto& rx = tbl.reactions[ire];
+    if (rx.products[2] != IDX_PH) continue;
+    const int num = rx.num;
+    if (num < 1 || num > 830) continue;
+    const int n = num - 1;
+    if (!k_rxn.want(n) || !k_rxn.want(n + N_react)) continue;
+    if (k_rxn[n] == 0.0) continue;
+    rows[n_rows++] = n;
+    map_r[n] = n;
+    for (int s : rx.reactants) used[s] = true;
+    for (int s : rx.products) used[s] = true;
+  }
+  if (n_rows == 0) return;
+
+  // Forward coefficients at T_r into a scratch array (the gas state nH and
+  // the H, H2, He abundances of params enter the LTE blends of the context
+  // as in metal_base_rates).
+  // Slots no law writes (a reaction with no forward law) read
+  // as 0; such a row has k_f(T) = 0 too and is skipped below.
+  for (int i = 0; i < n_rows; ++i) k_r[rows[i]] = 0.0;
+  MappedRates k_at_r{k_r.data(), map_r.data()};
+  const PrimRateContext c = build_prim_context(
+      T_r, nH, params.H, params.H2, params.He, tbl.reactions[21].delE);
+  compute_HHeD_rates<Nakauchi2021::rate_form>(k_at_r, c);
+  compute_metal_rates(k_at_r, T_r, c.T300);
+  compute_Li_rates(k_at_r, T_r, c.T300, tbl.reactions[634].delE);
+  compute_KNaMg_rates(k_at_r, T_r, c.T300, tbl.reactions[576].delE,
+                      tbl.reactions[591].delE);
+  for (int i = 0; i < n_rows; ++i) map_r[rows[i]] = -1;
+
+  std::array<double, N_sp + 3> pf_r;
+  eval_metal_partition_functions<N_sp, N_react>(
+      T_r, tbl, pf_r, [&](int i) { return used[i] && want_sp(i); });
+  const double lnC1_base_r = std::log(2.0 * phys::pi * phys::k_B * T_r /
+                                      (phys::h_P * phys::h_P));
+  // ln pf_r of a species, taken once per call on first use.
+  std::array<double, N_sp + 3> lnpf_r;
+  lnpf_r.fill(std::numeric_limits<double>::quiet_NaN());
+  auto ln_pf_r = [&](int i) {
+    if (arche::is_nan(lnpf_r[i])) lnpf_r[i] = std::log(pf_r[i]);
+    return lnpf_r[i];
+  };
+
+  for (int it = 0; it < n_iter; ++it) {
+    const int ire = kept ? kept[it] : it;
+    const auto& rx = tbl.reactions[ire];
+    if (rx.products[2] != IDX_PH) continue;
+    const int num = rx.num;
+    if (num < 1 || num > 830) continue;
+    const int n = num - 1;
+    if (!k_rxn.want(n) || !k_rxn.want(n + N_react)) continue;
+    if (k_rxn[n] == 0.0) continue;
+    const double kf_r = k_r[n];
+    double k_gr_term = 0.0;
+    if (arche::is_finite(kf_r) && kf_r > 0.0) {
+      // ln K(T_r), the expression of compute_reverse_loop_into (MetalGrain).
+      const double lnK_r =
+          1.5 * (rx.n_reactants - rx.n_products) * lnC1_base_r +
+          ln_cmass<N_react>(ire, rx.Cmass) + ln_pf_r(rx.reactants[0]) +
+          ln_pf_r(rx.reactants[1]) + ln_pf_r(rx.reactants[2]) -
+          ln_pf_r(rx.products[0]) - ln_pf_r(rx.products[1]) -
+          ln_pf_r(rx.products[2]) - rx.delE / (phys::k_B * T_r);
+      k_gr_term = exp_or_zero(std::log(kf_r) + lnK_r + ln_e1);
+      if (!arche::is_finite(k_gr_term)) k_gr_term = 0.0;
+      // PhotoReverseLevels::populations: the case-B reverse by level, b_n
+      // against LTE at T_r (the gas part was weighted at T before this call).
+      if (h_levels && n == rxn::Hp_rec_caseB &&
+          params.photo_reverse_levels == PhotoReverseLevels::populations)
+        k_gr_term =
+            hydrogen_excitation::weigh_recombination_reverse(k_gr_term, *h_levels, T_r);
+      // Monotone bound in the radiation temperature (see above).
+      if (!emissivity_mix && T_r < T_K) k_gr_term = std::min(k_gr_term, k_rxn[n + N_react]);
+    }
+    k_rxn[n + N_react] = (1.0 - w_gr) * k_rxn[n + N_react] + w_gr * k_gr_term;
+  }
+}
+
+// Rows (1-based) whose forward and reverse metal_endothermic_rates sets as pairs.
+inline constexpr int kRowHmCO = 230;    // H- + CO <-> HCO + e-
+inline constexpr int kRowHpH2CO = 540;  // H+ + H2CO <-> H + H2 + CO+
+
+template <class K>
+void metal_endothermic_rates(K& k_rxn, double T_K, double T300,
+                            const MetalGrainTable& tbl,
+                            const std::array<double, metal_grain::N_sp + 3>& pf) {
+  constexpr int N_react = metal_grain::N_react;
+  using namespace phys;
+  for (const int row : {kRowHmCO, kRowHpH2CO}) {
+    const int slot = row - 1;
+    const int reverse = slot + N_react;
+    if (!k_rxn.want(slot) && !k_rxn.want(reverse)) continue;
+
+    const auto& reaction = tbl.reactions[slot];
+    // ln B is the expression of compute_reverse_loop_into without -delE/(k_B T).
+    const double theta_over_T = -reaction.delE / (k_B * T_K);
+    const double lnC1 = 1.5 * (reaction.n_reactants - reaction.n_products) *
+                        std::log(2.0 * pi * k_B * T_K / (h_P * h_P));
+    const auto& r = reaction.reactants;
+    const auto& p = reaction.products;
+    const double lnCpf = std::log(pf[r[0]]) + std::log(pf[r[1]]) + std::log(pf[r[2]]) -
+                         std::log(pf[p[0]]) - std::log(pf[p[1]]) - std::log(pf[p[2]]);
+    const double lnB = lnC1 + ln_cmass<N_react>(slot, reaction.Cmass) + lnCpf;
+
+    double ln_forward, ln_reverse;
+    if (row == kRowHmCO) {
+      // The 300 K detachment rate (Martinez et al. 2010, Table 1) implies
+      // a reverse above the Maxwell-averaged s-wave limit. Only the singlet
+      // of e- + HCO(2A') correlates with H-(1S) + CO(1Sigma+).
+      const double cap = 0.25 * hbar * hbar *
+                         std::sqrt(2.0 * pi / (m_e * m_e * m_e * k_B * T_K));
+      const double lnKb = lnB + theta_over_T;
+      ln_reverse = std::min(std::log(2.00e-11) + lnKb, std::log(cap));
+      ln_forward = ln_reverse - lnKb;
+    } else {
+      // The endothermic CO+ branch of D+ + H2CO (Sen et al. 1992, Table 1)
+      // supplies the prefactor. The thermal forward rate pays the Boltzmann
+      // cost, which cancels in the three-body reverse by detailed balance.
+      const double lnF = std::log(1.06e-9) - 0.5 * std::log(T300);
+      ln_forward = lnF - theta_over_T;
+      ln_reverse = lnF + lnB;
+    }
+    if (k_rxn.want(slot)) k_rxn[slot] = exp_or_zero(ln_forward);
+    if (k_rxn.want(reverse)) k_rxn[reverse] = exp_or_zero(ln_reverse);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // metal_base_rates
 //
 // Forward + reverse rate coefficients of the metal_grain network (full table
@@ -55,7 +274,8 @@ namespace arche {
 template <class K, class WantSp>
 void metal_base_rates(double nH, double T_K, double mu,
                       const ChemParams& params, const MetalGrainTable& tbl,
-                      K& k_rxn, WantSp want_sp) {
+                      K& k_rxn, WantSp want_sp,
+                      const ContinuumPhotons* photons = nullptr) {
   constexpr int N_sp = metal_grain::N_sp;
   constexpr int N_react = metal_grain::N_react;
   constexpr double k_B = phys::k_B;
@@ -63,7 +283,6 @@ void metal_base_rates(double nH, double T_K, double mu,
   constexpr double pi = phys::pi;
   constexpr double G = phys::G;
   constexpr double m_p = phys::m_p;
-  constexpr double yHe = abundance_ref::yHe;
   auto zero = [&](int i) {
     if (k_rxn.want(i)) k_rxn[i] = 0.0;
   };
@@ -78,15 +297,19 @@ void metal_base_rates(double nH, double T_K, double mu,
   double crit_ratio_HD = c.crit_ratio_HD;
 
   // rho — parenthesization preserved per model for FP bit identity
-  double rho = nH * (1.0 + 4.0 * yHe) * m_p;
+  double rho = nH * params.mass_factor_per_h_nucleus * m_p;
 
   double lmbd_J = std::sqrt(pi * k_B * T_K / (G * mu * m_p * rho));
-  double kap = detail::eval_opacity(T_K, rho);
-
-  double tau_cnt;
-  {
-    double k_gr = detail::kp_gr(rho, params.T_gr_K) * params.Z_metal;
-    tau_cnt = (kap + k_gr) * rho * lmbd_J;
+  double kap, k_gr, tau_cnt;
+  if (photons) {
+    kap = photons->gas;
+    k_gr = photons->dust;
+    tau_cnt = photons->tau;
+  } else {
+    kap = detail::eval_opacity(T_K, rho);
+    k_gr = detail::kp_gr(rho, params.T_gr_K) * params.Z_metal *
+           dust_per_gram_factor(params.mass_factor_per_h_nucleus);
+    tau_cnt = (kap + k_gr) * rho * (0.5 * lmbd_J);
   }
 
   std::array<double, N_sp + 3> pf;
@@ -96,12 +319,17 @@ void metal_base_rates(double nH, double T_K, double mu,
   // H/He/D forward rates (k_rxn[0..99], shared GA08 network)
   // -----------------------------------------------------------------------
   compute_HHeD_rates<Nakauchi2021::rate_form>(k_rxn, c);
+  if (params.dplus_h2_rate != DplusH2Rate::ga08)  // after the forward laws, see dplus_h2_constant
+    k_rxn[56] = ratelaw::prim::dplus_h2_constant(params.dplus_h2_rate);
 
   // Zero-forcing (common H/He)
   zero(10);
   zero(12);
   zero(19);
-  zero(24);  // metal zeroes k_rxn[24], not k_rxn[30]
+  // H2+ + He <-> H + HeH+ is evaluated in the exothermic direction, row 31 (GS09
+  // TR37); row 25 follows from it by detailed balance.  The fit of row 25 (GS09
+  // TR33) has an activation temperature below |dE|/k_B = 9749 K.
+  zero(24);
   zero(39);
   zero(40);
   zero(42);
@@ -130,6 +358,8 @@ void metal_base_rates(double nH, double T_K, double mu,
 
   // Metal reactions k_rxn[100..542] + k_rxn[600..644]
   compute_metal_rates(k_rxn, T_K, T300);
+  // Before the reverse loop, so each reverse follows its forward.
+  apply_water_chain_rate22(k_rxn, T300, params.water_chain_rate22);
   // Li reactions k_rxn[800..829]
   compute_Li_rates(k_rxn, T_K, T300, tbl.reactions[634].delE);
   // K, Na, Mg reactions k_rxn[700..729]
@@ -138,12 +368,23 @@ void metal_base_rates(double nH, double T_K, double mu,
 
   // -----------------------------------------------------------------------
   // Reverse rates via detailed balance.  lnKeqb starts as NaN: the loop fills the
-  // kept reactions, and a correction below that read any other would yield NaN.
+  // ordinary kept reactions, and a correction below that read any other would yield NaN.
   // -----------------------------------------------------------------------
   std::array<double, N_react> lnKeqb;
   lnKeqb.fill(std::numeric_limits<double>::quiet_NaN());
-  compute_reverse_loop_into<RateForm::MetalGrain, N_sp, N_react>(
+  compute_reverse_loop_into<RateForm::MetalGrain, N_sp, N_react, kRowHmCO, kRowHpH2CO>(
       k_rxn, T_K, tau_cnt, metal_grain::loop::n_std, tbl, pf, lnKeqb);
+  metal_endothermic_rates(k_rxn, T_K, T300, tbl, pf);
+  const auto h_levels = hydrogen_excitation::correct<N_react>(
+      k_rxn, lnKeqb, T_K, nH, rho, lmbd_J, params, 14, 16, 35);
+  // Entrance levels of the case-B photon reverse (PhotoReverseLevels).
+  hydrogen_excitation::weight_photo_reverses<N_react>(k_rxn, h_levels, T_K,
+                                                      params, rxn::Hp_rec_caseB);
+  // Radiation field of the photon reverses (PhotoReverseField); a no-op for
+  // Tgas (the default before Mix).  With Mix the grain term of the case-B reverse
+  // is weighted at T_gr.
+  apply_photo_reverse_mix(k_rxn, nH, T_K, tau_cnt, kap, k_gr, params, tbl,
+                          want_sp, &h_levels, photons != nullptr);
 
   // -----------------------------------------------------------------------
   // Post-reverse LTE/low-density corrections
@@ -159,12 +400,12 @@ void metal_base_rates(double nH, double T_K, double mu,
                        std::log(pf[1]) - std::log(pf[7]) - std::log(pf[24]);
     double lnK273 =
         lnC1_273 + std::log(Cm273) + lnCpf_273 - dE273 / (k_B * T_K);
-    k_rxn[272 + N_react] = std::exp(std::log(k_rxn[272]) + lnK273);
+    k_rxn[272 + N_react] = exp_or_zero(std::log(k_rxn[272]) + lnK273);
   }
 
   // k_rxn(8+N_react): H- + H -> H2 + e reverse
   if (k_rxn.want(rxn::Hm_H_to_H2_e + N_react)) {
-    double k40LTE = std::exp(std::log(k_rxn[rxn::Hm_H_to_H2_e]) +
+    double k40LTE = exp_or_zero(std::log(k_rxn[rxn::Hm_H_to_H2_e]) +
                              lnKeqb[rxn::Hm_H_to_H2_e]);
     k_rxn[rxn::Hm_H_to_H2_e + N_react] = lte_blend(k40v0, k40LTE, crit_ratio);
   }
@@ -172,59 +413,65 @@ void metal_base_rates(double nH, double T_K, double mu,
   // k_rxn(12+N_react)
   if (k_rxn.want(11 + N_react)) {
     double lnk12rev = std::log(k12LTE) + lnKeqb[11];
-    k_rxn[11 + N_react] = std::exp(lnk12rev);
+    k_rxn[11 + N_react] = exp_or_zero(lnk12rev);
   }
 
   // k_rxn(19+N_react)
   if (k_rxn.want(rxn::three_H + N_react)) {
     double k13LTE_rev =
-        std::exp(std::log(k_rxn[rxn::three_H]) + lnKeqb[rxn::three_H]);
+        exp_or_zero(std::log(k_rxn[rxn::three_H]) + lnKeqb[rxn::three_H]);
     k_rxn[rxn::three_H + N_react] = lte_blend(k13v0, k13LTE_rev, crit_ratio);
   }
 
   // k_rxn(21+N_react)
   if (k_rxn.want(rxn::H2H2_dis + N_react)) {
     double lnk21rev = std::log(k21LTE) + lnKeqb[rxn::H2H2_dis];
-    k_rxn[rxn::H2H2_dis + N_react] = std::exp(lnk21rev);
+    k_rxn[rxn::H2H2_dis + N_react] = exp_or_zero(lnk21rev);
   }
 
   // k_rxn(37+N_react)
   if (k_rxn.want(rxn::H2_He_dis + N_react)) {
     double lnk37rev = std::log(k37LTE) + lnKeqb[rxn::H2_He_dis];
-    k_rxn[rxn::H2_He_dis + N_react] = std::exp(lnk37rev);
+    k_rxn[rxn::H2_He_dis + N_react] = exp_or_zero(lnk37rev);
   }
 
   // k_rxn(47+N_react)
   if (k_rxn.want(46 + N_react)) {
-    double k47LTE_val = std::exp(std::log(k_rxn[46]) + lnKeqb[46]);
+    double k47LTE_val = exp_or_zero(std::log(k_rxn[46]) + lnKeqb[46]);
     double k47v0_val =
-        5.09e-9 * std::pow(T_K, 0.128) * std::exp(-103258.0 / T_K);
+        5.09e-9 * std::pow(T_K, 0.128) * exp_or_zero(-103258.0 / T_K);
     k_rxn[46 + N_react] = lte_blend(k47v0_val, k47LTE_val, crit_ratio_HD);
   }
 
   // k_rxn(48+N_react)
   if (k_rxn.want(47 + N_react)) {
     double lnk48rev = std::log(k37LTE) + lnKeqb[47];
-    k_rxn[47 + N_react] = std::exp(lnk48rev);
+    k_rxn[47 + N_react] = exp_or_zero(lnk48rev);
   }
 
   // k_rxn(49+N_react)
   if (k_rxn.want(48 + N_react)) {
     double lnk49rev = std::log(k21LTE) + lnKeqb[48];
-    k_rxn[48 + N_react] = std::exp(lnk49rev);
+    k_rxn[48 + N_react] = exp_or_zero(lnk49rev);
   }
 
-  // k_rxn(50+N_react)
-  if (k_rxn.want(49 + N_react)) {
-    double k13LTE_db =
-        std::exp(std::log(k_rxn[rxn::three_H]) + lnKeqb[rxn::three_H]);
-    double lnk50rev = std::log(k13LTE_db) + lnKeqb[49];
-    k_rxn[49 + N_react] = std::exp(lnk50rev);
+  // k_rxn(50): HD + H -> 2H + D and its reverse 2H + D -> HD + H.  The
+  // three-body formation (reverse) is taken equal to 3H -> H2 + H (row 19); the
+  // LTE value of the forward rate follows from it by detailed balance, so the
+  // pair is in detailed balance in the LTE limit.  (Taking the H2 LTE
+  // dissociation rate for HD instead, k19 K_eq(19) K_eq(50), made the formation
+  // K_eq(19) K_eq(50) = 94 times k19 at 106 K through the larger HD binding
+  // energy; the GA08 LTE fit c.k13LTE gave k_fwd/(k_rev K_eq) = 472 at 1000 K.)
+  if (k_rxn.want(49) || k_rxn.want(49 + N_react)) {
+    const double kHD_form = k_rxn[rxn::three_H];
+    const double kHD_LTE = exp_or_zero(std::log(kHD_form) - lnKeqb[49]);
+    if (k_rxn.want(49)) k_rxn[49] = lte_blend(k13v0, kHD_LTE, crit_ratio_HD);
+    if (k_rxn.want(49 + N_react)) k_rxn[49 + N_react] = kHD_form;
   }
 
   // k_rxn(68+N_react)
   if (k_rxn.want(67 + N_react)) {
-    double k75LTE_val = std::exp(std::log(k_rxn[67]) + lnKeqb[67]);
+    double k75LTE_val = exp_or_zero(std::log(k_rxn[67]) + lnKeqb[67]);
     k_rxn[67 + N_react] = lte_blend(k75v0, k75LTE_val, crit_ratio_HD);
   }
 
@@ -234,28 +481,10 @@ void metal_base_rates(double nH, double T_K, double mu,
     zero(2 + N_react);
   }
 
-  // T <= 300K: zero specific reverse rates
-  if (T_K <= 300.0) {
-    zero(101 + N_react);
-    zero(106 + N_react);
-    zero(108 + N_react);
-    zero(113 + N_react);
-    zero(133 + N_react);
-    zero(137 + N_react);
-    zero(138 + N_react);
-    zero(140 + N_react);
-    zero(141 + N_react);
-    zero(174 + N_react);
-    zero(181 + N_react);
-    zero(229 + N_react);
-    zero(539 + N_react);
-    zero(602 + N_react);
-  }
-
   // Grain rates
   compute_grain_rates(k_rxn, T_K, params.T_gr_K, rho, nH, params.Z_metal,
                       params.J_H2, params.J_H2O, params.J_tot, params.zeta,
-                      params.T_cr_desorp);
+                      params.T_cr_desorp, params.mass_factor_per_h_nucleus);
 
   // CR rates
   compute_CR_rates_metal(k_rxn, params.zeta, T300);
@@ -268,11 +497,42 @@ void metal_base_rates(double nH, double T_K, double mu,
 //   k_rxn[num-1]            = forward rate for reaction num (1-based)
 //   k_rxn[num-1 + N_react]  = reverse rate (computed from detailed balance)
 // ---------------------------------------------------------------------------
+// Photon depth tau_cnt of the photo reverses of the models without grains, whose
+// coefficient is k_f K (1 - e^-tau_cnt) (kinetics/rates.h field_dilution), on the
+// one-sided column rho lambda_J / 2 [g cm^-2] (from the centre of a core of
+// diameter lambda_J to its edge, the column the collapse applications pass as
+// ChemShielding::cnt_column):
+//   lte_table, abundances: kappa_gas (detail::eval_opacity) x column, the local field
+//     taken as (1 - e^-tau) B_nu(T).
+//   abundances_tau (and model_default): the field J = (1 - e^-tau_P) S with the grey
+//     source function S = B kappa_P,em / kappa_P (gas_planck_means: kappa_P the Planck
+//     mean absorption at the abundances, kappa_P,em the Planck mean of the emission
+//     at the abundances from the same cross sections), tau_P = kappa_P x column:
+//     1 - e^-tau_cnt = min(1, (1 - e^-tau_P) kappa_P,em / kappa_P). Thin, the factor
+//     is kappa_P,em x column (the photons the gas emits, whatever the absorbers'
+//     abundances); at LTE abundances kappa_P,em = kappa_P and it is 1 - e^-tau_P. The
+//     cap at 1 keeps the field at most B(T). The source function is grey: one S / B
+//     for every photo reverse, not the departure of each reaction. The abundances are
+//     those the integrator copied into params (H, H2 = 2 y[H2], He,
+//     electron_fraction, Hm, Hp).
+inline double prim_photon_tau(double nH, double T_K, double rho, double column,
+                              const ChemParams& params) {
+  const GasPlanckMeans k = gas_planck_means(
+      T_K, rho, params.H * nH, params.Hp * nH, params.electron_fraction * nH,
+      params.Hm * nH, 0.5 * params.H2 * nH, params.He * nH);
+  const double tP = k.kP * column;
+  // (1 - e^-tau_P) / kappa_P, with its limit column at kappa_P -> 0
+  const double g = tP > 1.0e-8 ? -std::expm1(-tP) / k.kP : column * (1.0 - 0.5 * tP);
+  const double f = std::fmin(1.0, k.kP_em * g);
+  return f < 1.0 ? -std::log1p(-f) : 700.0;
+}
+
 template <class Model>
 void compute_base_rates(double nH, double T_K, double mu,
                         const ChemParams& params,
                         const ReactionTable<Model::N_sp, Model::N_react>& tbl,
-                        std::array<double, 2 * Model::N_react>& k_rxn) {
+                        std::array<double, 2 * Model::N_react>& k_rxn,
+                        const ContinuumPhotons* photons = nullptr) {
   constexpr int N_sp = Model::N_sp;
   constexpr int N_react = Model::N_react;
 
@@ -282,7 +542,6 @@ void compute_base_rates(double nH, double T_K, double mu,
   constexpr double pi = phys::pi;
   constexpr double G = phys::G;
   constexpr double m_p = phys::m_p;
-  constexpr double yHe = abundance_ref::yHe;
 
   // ── Compact primordial model (Nakauchi2019_Minimal): a first-class composed
   //    model with its own 15-species / 24-reaction table.  Each kept reaction
@@ -294,10 +553,12 @@ void compute_base_rates(double nH, double T_K, double mu,
     namespace rl = ratelaw::prim;
     PrimRateContext cc =
         build_prim_context(T_K, nH, params.H, params.H2, params.He, 0.0);
-    double rho = nH * ((1.0 + 4.0 * yHe) * m_p);
+    double rho = nH * (params.mass_factor_per_h_nucleus * m_p);
     double lmbd_J = std::sqrt(pi * k_B * T_K / (G * mu * m_p * rho));
-    double kap = detail::eval_opacity(T_K, rho);
-    double tau_cnt = kap * rho * lmbd_J;
+    double tau_cnt =
+        cont_tau_at_abundances(params.cont_emission, false)
+            ? prim_photon_tau(nH, T_K, rho, rho * (0.5 * lmbd_J), params)
+            : detail::eval_opacity(T_K, rho) * rho * (0.5 * lmbd_J);
 
     std::array<double, N_sp + 3> pf;
     pf_prim::eval_pf_set<typename Model::Species, N_react>(T_K, tbl, pf);
@@ -317,6 +578,8 @@ void compute_base_rates(double nH, double T_K, double mu,
     k_rxn[10] = rl::r51_D_Hp_to_Dp_H(cc);     // num 52:  D + H+   -> D+ + H
     k_rxn[11] = rl::r54_D_H2_to_H_HD(cc);     // num 55:  D + H2   -> H + HD
     k_rxn[12] = rl::r56_Dp_H2_to_Hp_HD(cc);   // num 57:  D+ + H2  -> H+ + HD
+    if (params.dplus_h2_rate != DplusH2Rate::ga08)  // see rl::dplus_h2_constant
+      k_rxn[12] = rl::dplus_h2_constant(params.dplus_h2_rate);
     k_rxn[13] = rl::r100_e_Lip_to_Li(cc);     // num 101: e- + Li+ -> Li + γ
     k_rxn[14] = rl::r101_Hm_Lip_to_H_Li(cc);  // num 102: H- + Li+ -> H + Li
     k_rxn[15] =
@@ -344,6 +607,12 @@ void compute_base_rates(double nH, double T_K, double mu,
     std::array<double, N_react> lnKeqb{};
     compute_reverse_loop<RateForm::Primordial, N_sp, N_react>(
         k_rxn, T_K, tau_cnt, zero_metal_minimal::loop::n_std, tbl, pf, lnKeqb);
+    DirectRates<N_react> sink{k_rxn};
+    const auto h_levels = hydrogen_excitation::correct<N_react>(
+        sink, lnKeqb, T_K, nH, rho, lmbd_J, params, 20, 21, -1);
+    // Slot 0: num 2, case B.
+    hydrogen_excitation::weight_photo_reverses<N_react>(sink, h_levels, T_K,
+                                                        params, 0);
 
     // Retained LTE/low-density reverse blends (mirror the full primordial
     // post-reverse corrections, at the compact slots of the blended reactions).
@@ -368,16 +637,18 @@ void compute_base_rates(double nH, double T_K, double mu,
   //    outside the keep-set is evaluated. ──
   if constexpr (Model::is_compact_metal) {
     MappedRates k{k_rxn.data(), metal_grain_minimal::kFullToCompact.data()};
+    k.rows = metal_grain_minimal::kKeptStdRows.data();
+    k.n_rows = static_cast<int>(metal_grain_minimal::kKeptStdRows.size());
     metal_base_rates(nH, T_K, mu, params, *tbl.aux_full_metal, k, [](int i) {
       return metal_grain_minimal::kKeptFullSpecies[i];
-    });
+    }, photons);
     return;
   }
 
   // ── Full metal_grain network: every reaction. ──
   if constexpr (Model::has_grain && !Model::is_compact_metal) {
     DirectRates<N_react> k{k_rxn};
-    metal_base_rates(nH, T_K, mu, params, tbl, k, [](int) { return true; });
+    metal_base_rates(nH, T_K, mu, params, tbl, k, [](int) { return true; }, photons);
     return;
   }
 
@@ -393,33 +664,33 @@ void compute_base_rates(double nH, double T_K, double mu,
 
     // rho — parenthesization preserved per model for FP bit identity
     double rho;
-    rho = nH * ((1.0 + 4.0 * yHe) * m_p);
+    rho = nH * (params.mass_factor_per_h_nucleus * m_p);
     double lmbd_J = std::sqrt(pi * k_B * T_K / (G * mu * m_p * rho));
-    double kap = detail::eval_opacity(T_K, rho);
-
     double tau_cnt;
-    tau_cnt = kap * rho * lmbd_J;
+    tau_cnt = cont_tau_at_abundances(params.cont_emission, false)
+                  ? prim_photon_tau(nH, T_K, rho, rho * (0.5 * lmbd_J), params)
+                  : detail::eval_opacity(T_K, rho) * rho * (0.5 * lmbd_J);
     std::array<double, N_sp + 3> pf;
     pf_prim::eval_pf_set<typename Model::Species, N_react>(T_K, tbl, pf);
     // -----------------------------------------------------------------------
     // H/He/D forward rates (k_rxn[0..99], shared GA08 network)
     // -----------------------------------------------------------------------
     compute_HHeD_rates<Model::rate_form, N_react>(k_rxn, c);
+    if (params.dplus_h2_rate != DplusH2Rate::ga08)  // after the forward laws, see dplus_h2_constant
+      k_rxn[56] = ratelaw::prim::dplus_h2_constant(params.dplus_h2_rate);
 
     // Zero-forcing (common H/He)
     k_rxn[10] = 0.0;
     k_rxn[12] = 0.0;
     k_rxn[19] = 0.0;
-    k_rxn[30] = 0.0;  // primordial zeroes k_rxn[30], not k_rxn[24]
+    // H2+ + He <-> H + HeH+ is evaluated in the exothermic direction, row 31 (GS09
+    // TR37); row 25 follows from it by detailed balance.  The fit of row 25 (GS09
+    // TR33) has an activation temperature below |dE|/k_B = 9749 K.
+    k_rxn[24] = 0.0;
     k_rxn[39] = 0.0;
     k_rxn[40] = 0.0;
     k_rxn[42] = 0.0;
 
-    // Primordial k_rxn[13] threshold
-    if (phys::k_B_eV * T_K <= 0.04) {
-      k_rxn[rxn::Hm_e_to_H_2e] = 0.0;
-      k_rxn[78] = 0.0;
-    }
     // Zero-forcing (D)
     k_rxn[52] = 0.0;
     k_rxn[57] = 0.0;
@@ -487,6 +758,11 @@ void compute_base_rates(double nH, double T_K, double mu,
     std::array<double, N_react> lnKeqb{};
     compute_reverse_loop<RateForm::Primordial, N_sp, N_react>(
         k_rxn, T_K, tau_cnt, zero_metal::loop::n_std, tbl, pf, lnKeqb);
+    DirectRates<N_react> sink{k_rxn};
+    const auto h_levels = hydrogen_excitation::correct<N_react>(
+        sink, lnKeqb, T_K, nH, rho, lmbd_J, params, 14, 16, 35);
+    hydrogen_excitation::weight_photo_reverses<N_react>(
+        sink, h_levels, T_K, params, rxn::Hp_rec_caseB);
     // -----------------------------------------------------------------------
     // Post-reverse LTE/low-density corrections
     // -----------------------------------------------------------------------
@@ -506,13 +782,13 @@ void compute_base_rates(double nH, double T_K, double mu,
       k_rxn[11 + N_react] = std::exp(lnk12rev);
     }
 
-    // k_rxn[18+N_react] — k13LTE declared at outer scope for k_rxn[49]
-    double k13LTE;
+    // k_rxn[18+N_react] — k13LTE_db (H2 + H -> 3H LTE value from detailed
+    // balance of 3H -> H2 + H)
     {
       double lnk13LTE = std::log(k_rxn[rxn::three_H]) + lnKeqb[rxn::three_H];
-      k13LTE = std::exp(lnk13LTE);
+      const double k13LTE_db = std::exp(lnk13LTE);
       k_rxn[rxn::three_H + N_react] =
-          lte_blend_noguard(k13v0, k13LTE, crit_ratio);
+          lte_blend_noguard(k13v0, k13LTE_db, crit_ratio);
     }
 
     // k_rxn(21+N_react)
@@ -546,10 +822,14 @@ void compute_base_rates(double nH, double T_K, double mu,
       k_rxn[48 + N_react] = std::exp(lnk49rev);
     }
 
-    // k_rxn(50+N_react)
+    // k_rxn(50): HD + H -> 2H + D and its reverse 2H + D -> HD + H, in
+    // detailed balance in the LTE limit, the formation equal to row 19 (same
+    // construction and reasons as the metal_grain kernel above).
     {
-      double lnk50rev = std::log(k13LTE) + lnKeqb[49];
-      k_rxn[49 + N_react] = std::exp(lnk50rev);
+      const double kHD_form = k_rxn[rxn::three_H];
+      const double kHD_LTE = std::exp(std::log(kHD_form) - lnKeqb[49]);
+      k_rxn[49] = lte_blend(k13v0, kHD_LTE, crit_ratio_HD);
+      k_rxn[49 + N_react] = kHD_form;
     }
 
     // k_rxn(68+N_react)
@@ -568,6 +848,53 @@ void compute_base_rates(double nH, double T_K, double mu,
     // CR reactions k_rxn[130..138]
     compute_CR_rates_prim<N_react>(k_rxn, params.zeta);
   }  // if constexpr (!Model::has_grain)
+}
+
+// ---------------------------------------------------------------------------
+// grain_h2_hd — H2 and HD formation on grains [s^-1 per H nucleus]
+//
+// a = 2 k_gr(H2) y_H nH and b = k_gr(HD) y_D nH are the rates at which H and D
+// atoms stick to grains without desorbing again (Nakauchi et al. 2021, eqs.
+// B20, B23-B25, B28-B29).  The steady state of the chemisorbed coverages
+// (reactions H(p)->H(c), D(p)->D(c), H(p)+H(c)->H2, H(p)+D(c)->HD,
+// D(p)+H(c)->HD), solved without assuming y_D << y_H, gives
+//   theta_H = a^2 / Delta,  theta_D = b (a + b) / Delta,
+//   Delta = 2a^2 + 2ab + b^2,
+//   R_H2 = a theta_H = a^3 / Delta,
+//   R_HD = a theta_D + b theta_H = a b (2a + b) / Delta.
+// For b << a these reduce to k_gr(H2) y_H nH and k_gr(HD) y_D nH (eqs. B22,
+// B27); R_HD never exceeds a or b, so HD formation stops when no H atoms are
+// left; and 2 R_H2 + R_HD = a.  D2 formation is not part of the network.
+// Both rates are homogeneous of degree one in (a, b): they are evaluated on
+// (a, b) scaled by max(a, b), so the cubes neither underflow nor overflow.
+// Negative inputs count as zero, which keeps the rates continuous.
+// ---------------------------------------------------------------------------
+struct GrainH2HD {
+  double R_H2, R_HD;                      // rates
+  double dH2_da, dH2_db, dHD_da, dHD_db;  // their partial derivatives
+};
+
+inline GrainH2HD grain_h2_hd(double a, double b) {
+  a = std::max(a, 0.0);
+  b = std::max(b, 0.0);
+  const double m = std::max(a, b);
+  // At a = b = 0 the derivatives are taken in the limit b/a -> 0.
+  const double as = m > 0.0 ? a / m : 1.0;
+  const double bs = m > 0.0 ? b / m : 0.0;
+  const double D = 2.0 * as * as + 2.0 * as * bs + bs * bs;  // >= 1
+  const double dD_da = 4.0 * as + 2.0 * bs;
+  const double dD_db = 2.0 * as + 2.0 * bs;
+  const double P = as * as * as;               // R_H2 numerator
+  const double N = as * bs * (2.0 * as + bs);  // R_HD numerator
+  const double D2 = D * D;
+  GrainH2HD g;
+  g.R_H2 = m * P / D;
+  g.R_HD = m * N / D;
+  g.dH2_da = (3.0 * as * as * D - P * dD_da) / D2;
+  g.dH2_db = -P * dD_db / D2;
+  g.dHD_da = ((4.0 * as * bs + bs * bs) * D - N * dD_da) / D2;
+  g.dHD_db = ((2.0 * as * as + 2.0 * as * bs) * D - N * dD_db) / D2;
+  return g;
 }
 
 // ---------------------------------------------------------------------------
@@ -609,6 +936,28 @@ void compute_rates_impl(const std::array<double, 2 * Model::N_react>& k_rxn,
     else
       return 11;
   }();
+
+  // H2 and HD formation on grains (grain_h2_hd).  k_gr(H2) is the closed-form
+  // coefficient (grain surface slot 128); the compact network stores it as the
+  // coefficient of its 2H+grain row.  Where H2 forms through the surface
+  // species (has_surface) the 2H+grain row keeps its own coefficient (zero) and
+  // the closed form enters the HD row only.
+  constexpr bool kClosedH2 = [] {
+    if constexpr (Model::has_grain)
+      return !Model::cooling::grain_H2::has_surface;
+    else
+      return false;
+  }();
+  constexpr int idx_kgr_H2 = Model::is_compact_metal
+                                 ? sp_2H_grain - 1
+                                 : metal_grain::slot::grain_surface_begin + 127;
+  GrainH2HD g_HD{};
+  double da_dyH = 0.0, db_dyD = 0.0;
+  if constexpr (Model::has_grain) {
+    da_dyH = 2.0 * k_rxn[idx_kgr_H2] * nH;
+    db_dyD = k_rxn[sp_2D_grain - 1] * nH;
+    g_HD = grain_h2_hd(da_dyH * y[0], db_dyD * y[idx_D_grain]);
+  }
 
   if constexpr (kRates) {
     std::fill_n(r_f, N_sp, 0.0);
@@ -657,9 +1006,12 @@ void compute_rates_impl(const std::array<double, 2 * Model::N_react>& k_rxn,
     double rate_fwd;
     if constexpr (Model::has_grain) {
       if (num == sp_2H_grain) {
-        rate_fwd = k_rxn[sp_2H_grain - 1] * y_ext[0] * nH;
+        if constexpr (kClosedH2)
+          rate_fwd = g_HD.R_H2;
+        else
+          rate_fwd = k_rxn[sp_2H_grain - 1] * y_ext[0] * nH;
       } else if (num == sp_2D_grain) {
-        rate_fwd = k_rxn[sp_2D_grain - 1] * y_ext[idx_D_grain] * nH;
+        rate_fwd = g_HD.R_HD;
       } else {
         rate_fwd = k_rxn[num - 1] * y_ext[r1] * y_ext[r2] * y_ext[r3] * nHf;
       }
@@ -705,22 +1057,25 @@ void compute_rates_impl(const std::array<double, 2 * Model::N_react>& k_rxn,
     if constexpr (kJacobian) {
       // ── Jacobian: forward contributions ──────────────────────────────────
       if constexpr (Model::has_grain) {
+        // Column j of a reaction whose forward rate has derivative d by y_j.
+        auto add_col = [&](int j, double d) {
+          dJ(r1, j) -= d;
+          dJ(r2, j) -= d;
+          dJ(r3, j) -= d;
+          dJ(p1, j) += d;
+          dJ(p2, j) += d;
+          dJ(p3, j) += d;
+        };
         if (num == sp_2H_grain) {
-          double d1 = k_rxn[sp_2H_grain - 1] * nH;
-          dJ(r1, 0) -= d1;
-          dJ(r2, 0) -= d1;
-          dJ(r3, 0) -= d1;
-          dJ(p1, 0) += d1;
-          dJ(p2, 0) += d1;
-          dJ(p3, 0) += d1;
+          if constexpr (kClosedH2) {
+            add_col(0, g_HD.dH2_da * da_dyH);
+            add_col(idx_D_grain, g_HD.dH2_db * db_dyD);
+          } else {
+            add_col(0, k_rxn[sp_2H_grain - 1] * nH);
+          }
         } else if (num == sp_2D_grain) {
-          double d12 = k_rxn[sp_2D_grain - 1] * nH;
-          dJ(r1, idx_D_grain) -= d12;
-          dJ(r2, idx_D_grain) -= d12;
-          dJ(r3, idx_D_grain) -= d12;
-          dJ(p1, idx_D_grain) += d12;
-          dJ(p2, idx_D_grain) += d12;
-          dJ(p3, idx_D_grain) += d12;
+          add_col(0, g_HD.dHD_da * da_dyH);
+          add_col(idx_D_grain, g_HD.dHD_db * db_dyD);
         } else {
           double fJ_r1 = k_rxn[num - 1] * y_ext[r2] * y_ext[r3] * nHf;
           dJ(r1, r1) -= fJ_r1;

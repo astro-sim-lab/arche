@@ -173,7 +173,7 @@ void equichem(double nH, double T_K, std::array<double, N_sp>& y,
   // He sequence
   double K_Hep = K(4) / nH;
   double K_He2p = K(4) * K(6) / nH / nH;
-  double K_HeHp = nH / K(44);
+  double K_HeHp = nH / K(46);
   // D sequence
   double K_Dp = K(51) / nH;
   double K_HD = nH / K(54);

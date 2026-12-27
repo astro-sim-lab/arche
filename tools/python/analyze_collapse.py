@@ -72,10 +72,7 @@ YR    = 3.156e7    # s
 # I/O helpers
 # ─────────────────────────────────────────────────────────────────────────────
 
-# Output-schema compatibility. schema_version >= 2 uses the renamed
-# dataset names (nH / Lambda_* / Gamma_* / M_J / lambda_J); legacy v1 files use
-# the x-prefixed names. This map lets the tool read either: v1 keys are aliased
-# to their v2 names on load, so the rest of the tool uses v2 names uniformly.
+# Alias version 1 dataset keys to the names used by versions 2 and 3.
 LEGACY_TO_V2 = {
     "xnH": "nH",
     "xLmbd_net": "Lambda_net", "xLmbd_line": "Lambda_line",
@@ -228,6 +225,13 @@ _METAL_SP_COLOR = {
 # Shared draw helpers
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _nH_range(d: dict) -> tuple[float, float]:
+    """Range of the n_H axis [cm^-3]: 0.1 to 1e21, where runs stop by default, or up
+    to the decade in which a run that goes further ends."""
+    last = float(np.log10(np.nanmax(d["nH"])))
+    return 1e-1, 10.0 ** max(21.0, float(np.ceil(last - 0.01)))
+
+
 def _draw_phase(ax, d: dict, is_metal: bool):
     """Draw nH–T phase diagram into *ax*.  Curve labels are descriptive only."""
     ax.plot(d["nH"], d["T_K"], lw=1.6, label="gas $T$")
@@ -239,7 +243,7 @@ def _draw_phase(ax, d: dict, is_metal: bool):
     ax.set_ylabel(r"$T$  [K]", fontsize=11)
     ax.grid(True, which="both", alpha=0.3)
     ax.legend(fontsize=9)
-    ax.set_xlim(1e-1, 1e23)
+    ax.set_xlim(*_nH_range(d))
     ax.set_ylim(3, 3e4) if is_metal else ax.set_ylim(1e1, 2e4)
 
 
@@ -262,7 +266,7 @@ def _draw_cooling(ax, d: dict, is_metal: bool):
     ax.set_yscale("log")
     ax.set_ylabel(r"$|\Lambda|$  [erg g$^{-1}$ s$^{-1}$]", fontsize=11)
     ax.grid(True, which="both", alpha=0.3)
-    ax.set_xlim(1e-1, 1e23)
+    ax.set_xlim(*_nH_range(d))
     ax.set_ylim(1e-8, 1e6) if is_metal else ax.set_ylim(1e-5, 1e5)
     handles, labels = ax.get_legend_handles_labels()
     seen = {}
@@ -328,7 +332,7 @@ def prim_species(d: dict, tag_sfx: str, save_dir: str):
         ax.set_yscale("log")
         ax.set_ylabel(ylabel, fontsize=11)
         ax.grid(True, which="both", alpha=0.3)
-        ax.set_xlim(1e-1, 1e23)
+        ax.set_xlim(*_nH_range(d))
     for ax in axes[3:]:
         ax.set_xlabel(r"$n_\mathrm{H}$  [cm$^{-3}$]", fontsize=11)
     fig.suptitle(f"Zero-metal collapse: species\n[{_prim_label(d)}]",
@@ -362,7 +366,7 @@ def metal_species(d: dict, tag_sfx: str, save_dir: str):
         ax.set_yscale("log")
         ax.set_ylabel(ylabel, fontsize=11)
         ax.grid(True, which="both", alpha=0.3)
-        ax.set_xlim(1e-1, 1e23)
+        ax.set_xlim(*_nH_range(d))
         ax.set_ylim(1e-20, 2.0)
     for ax in axes[6:]:
         ax.set_xlabel(r"$n_\mathrm{H}$  [cm$^{-3}$]", fontsize=10)
@@ -424,7 +428,7 @@ def _plot_jeans(d: dict, label: str, tag_sfx: str, save_dir: str):
 
     for ax in (ax1, ax2, ax3):
         ax.set_xscale("log")
-        ax.set_xlim(1e-1, 1e23)
+        ax.set_xlim(*_nH_range(d))
 
     fig.tight_layout()
     _save(fig, save_dir, f"fig3_jeans_{tag_sfx}.png")
@@ -507,7 +511,7 @@ def _plot_thermal_balance(d: dict, label: str, tag_sfx: str, save_dir: str):
 
     for ax in axes:
         ax.set_xscale("log")
-        ax.set_xlim(1e-1, 1e23)
+        ax.set_xlim(*_nH_range(d))
     fig.tight_layout()
     _save(fig, save_dir, f"fig4_thermal_balance_{tag_sfx}.png")
 
@@ -566,7 +570,7 @@ def _plot_summary(d: dict, tag_sfx: str, save_dir: str, is_metal: bool):
     ax_sp.set_xlabel(r"$n_\mathrm{H}$  [cm$^{-3}$]", fontsize=10)
     ax_sp.set_ylabel("abundance", fontsize=10)
     ax_sp.set_title("Key species", fontsize=10)
-    ax_sp.set_xlim(1e-1, 1e23)
+    ax_sp.set_xlim(*_nH_range(d))
     ax_sp.grid(True, which="both", alpha=0.3)
 
     # ── bottom-right: t_cool/t_ff + t_chem/t_ff (left) + M_J (right, twin) ───
@@ -590,7 +594,7 @@ def _plot_summary(d: dict, tag_sfx: str, save_dir: str, is_metal: bool):
     ax_diag.set_yscale("log")
     ax_diag.set_xlabel(r"$n_\mathrm{H}$  [cm$^{-3}$]", fontsize=10)
     ax_diag.set_ylabel(r"$t / t_\mathrm{ff}$", fontsize=10)
-    ax_diag.set_xlim(1e-1, 1e23)
+    ax_diag.set_xlim(*_nH_range(d))
     ax_diag.set_ylim(1e-3, 1e7)
     ax_diag.grid(True, which="both", alpha=0.3)
     ax_diag.set_title(
@@ -605,7 +609,7 @@ def _plot_summary(d: dict, tag_sfx: str, save_dir: str, is_metal: bool):
     ax_mj.set_ylabel(r"$M_\mathrm{J}$  [$M_\odot$]",
                      fontsize=10, color=c_mj)
     ax_mj.tick_params(axis="y", labelcolor=c_mj)
-    ax_mj.set_ylim(1e-3, 1e8)
+    ax_mj.set_ylim(1e-4, 1e7)  # M_J of the Quick Start tracks: 4e-4 to 8e6 Msun
 
     h1, l1 = ax_diag.get_legend_handles_labels()
     h2, l2 = ax_mj.get_legend_handles_labels()

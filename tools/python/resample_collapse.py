@@ -102,9 +102,7 @@ def _avg(col_name: str, arr: np.ndarray) -> float:
 # HDF5 loading
 # ─────────────────────────────────────────────────────────────────────────────
 
-# Output-schema compatibility. v2 files use renamed dataset names
-# (nH / Lambda_* / Gamma_* / M_J / lambda_J); legacy v1 files use x-prefixed
-# names. Alias v1 keys to v2 on load so the rest of the tool uses v2 names.
+# Alias version 1 dataset keys to the names used by versions 2 and 3.
 LEGACY_TO_V2 = {
     "xnH": "nH",
     "xLmbd_net": "Lambda_net", "xLmbd_line": "Lambda_line",

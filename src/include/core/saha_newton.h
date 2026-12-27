@@ -26,6 +26,8 @@
 #include <array>
 #include <cmath>
 
+#include "core/finite.h"  // arche::is_finite, is_nan, is_inf (finite-math-only safe)
+
 namespace arche {
 
 // Solve A d = b in place for an m x m system (m <= N) held in the leading block
@@ -43,7 +45,7 @@ bool saha_lu_solve(std::array<double, N * N>& A, std::array<double, N>& b,
         piv = i;
       }
     }
-    if (!(big > 0.0) || !std::isfinite(big)) return false;
+    if (!(big > 0.0) || !arche::is_finite(big)) return false;
     if (piv != k) {
       for (int j = 0; j < m; ++j) std::swap(A[k * N + j], A[piv * N + j]);
       std::swap(b[k], b[piv]);
@@ -58,7 +60,7 @@ bool saha_lu_solve(std::array<double, N * N>& A, std::array<double, N>& b,
     double s = b[k];
     for (int j = k + 1; j < m; ++j) s -= A[k * N + j] * b[j];
     b[k] = s / A[k * N + k];
-    if (!std::isfinite(b[k])) return false;
+    if (!arche::is_finite(b[k])) return false;
   }
   return true;
 }
@@ -81,7 +83,7 @@ bool saha_newton_log(std::array<double, N>& x,
   int m = 0;
   for (int j = 0; j < N; ++j) {
     if (!active[j]) continue;
-    if (!(x[j] > 0.0) || !std::isfinite(x[j])) return false;
+    if (!(x[j] > 0.0) || !arche::is_finite(x[j])) return false;
     idx[m++] = j;
   }
   if (m == 0) return true;
@@ -96,7 +98,7 @@ bool saha_newton_log(std::array<double, N>& x,
   auto eval = [&](const std::array<double, N>& uu, std::array<double, N>& f) {
     residual(to_y(uu), f);
     for (int k = 0; k < m; ++k)
-      if (!std::isfinite(f[idx[k]])) return false;
+      if (!arche::is_finite(f[idx[k]])) return false;
     return true;
   };
 

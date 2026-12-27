@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/exp_range.h"
 #include "core/species_index.h"
 #include "core/state.h"
 
@@ -43,12 +44,12 @@ namespace detail {
 inline double rate_gsneu(double T_K, double m_gs, double q_gs, double a_gr) {
   constexpr double k_B = phys::k_B;
   constexpr double pi = phys::pi;
-  constexpr double m_p = phys::m_p;
+  constexpr double m_u = phys::m_u;
   constexpr double qe = phys::qe;
 
   double tau_gr = a_gr * k_B * T_K / (q_gs * qe * (q_gs * qe));
   double J_neu = 1.0 + std::sqrt(pi / (2.0 * tau_gr));
-  return pi * a_gr * a_gr * std::sqrt(8.0 * k_B * T_K / (pi * m_gs * m_p)) *
+  return pi * a_gr * a_gr * std::sqrt(8.0 * k_B * T_K / (pi * m_gs * m_u)) *
          J_neu;
 }
 
@@ -60,14 +61,14 @@ inline double rate_gsatt(double T_K, double m_gs, double q_gs, double a_gr,
                          double q_gr) {
   constexpr double k_B = phys::k_B;
   constexpr double pi = phys::pi;
-  constexpr double m_p = phys::m_p;
+  constexpr double m_u = phys::m_u;
   constexpr double qe = phys::qe;
 
   double tau_gr = a_gr * k_B * T_K / (q_gs * qe * (q_gs * qe));
   double nu_gr = q_gr / q_gs;
   double J_att =
       (1.0 - nu_gr / tau_gr) * (1.0 + std::sqrt(2.0 / (tau_gr - 2.0 * nu_gr)));
-  return pi * a_gr * a_gr * std::sqrt(8.0 * k_B * T_K / (pi * m_gs * m_p)) *
+  return pi * a_gr * a_gr * std::sqrt(8.0 * k_B * T_K / (pi * m_gs * m_u)) *
          J_att;
 }
 
@@ -80,7 +81,7 @@ inline double rate_gsrep(double T_K, double m_gs, double q_gs, double a_gr,
                          double q_gr) {
   constexpr double k_B = phys::k_B;
   constexpr double pi = phys::pi;
-  constexpr double m_p = phys::m_p;
+  constexpr double m_u = phys::m_u;
   constexpr double qe = phys::qe;
 
   double tau_gr = a_gr * k_B * T_K / (q_gs * qe * (q_gs * qe));
@@ -88,17 +89,21 @@ inline double rate_gsrep(double T_K, double m_gs, double q_gs, double a_gr,
   double theta_nu = nu_gr / (1.0 + 1.0 / std::sqrt(nu_gr));
   double tmp = 1.0 + 1.0 / std::sqrt(4.0 * tau_gr + 3.0 * nu_gr);
   double J_rep = tmp * tmp * std::exp(-theta_nu / tau_gr);
-  return pi * a_gr * a_gr * std::sqrt(8.0 * k_B * T_K / (pi * m_gs * m_p)) *
+  return pi * a_gr * a_gr * std::sqrt(8.0 * k_B * T_K / (pi * m_gs * m_u)) *
          J_rep;
 }
 
 // ---------------------------------------------------------------------------
-// rate_TE — thermionic electron emission from grain
-//   Richardson-Dushman with Richardson factor λ_R = 0.5, WF = 5 eV
-//   j_TE = λ_R (4π m_e / h³) (kB T_gr)² exp(−(WF + q_gr e²/a) / kB T_gr)
+// rate_TE — thermionic electron emission from a grain of charge Z e (before the
+//   emission), Richardson's law (Desch & Turner 2015, Eqs. 11-13; Nakauchi et al.
+//   2021, Eq. B33) with λ_R = 0.5 and the work function W = 5 eV:
+//   j_TE = λ_R (4π m_e / h³) (kB T_gr)² exp(−(W + (Z + 1/2) e²/a) / kB T_gr)
 //   k_TE = 4π a² j_TE   [s^{-1}]
+//   W + (Z + 1/2) e²/a is the work to take an electron from a conducting sphere of
+//   charge Z e to infinity (Weingartner & Draine 2001, Sect. 2.1): the electrostatic
+//   energy (Z + 1)² e²/2a − Z² e²/2a.
 // ---------------------------------------------------------------------------
-inline double rate_TE(double T_gr_K, double a_gr, double q_gr) {
+inline double rate_TE(double T_gr_K, double a_gr, double Z) {
   constexpr double k_B = phys::k_B;
   constexpr double pi = phys::pi;
   constexpr double m_e = phys::m_e;
@@ -110,7 +115,7 @@ inline double rate_TE(double T_gr_K, double a_gr, double q_gr) {
   double h3 = h_p * h_p * h_p;
   double kT = k_B * T_gr_K;
   double j_TE = lmbd_R * (4.0 * pi * m_e / h3) * kT * kT *
-                std::exp(-(WF + q_gr * qe * qe / a_gr) / kT);
+                exp_or_zero(-(WF + (Z + 0.5) * qe * qe / a_gr) / kT);
   return 4.0 * pi * a_gr * a_gr * j_TE;
 }
 
@@ -118,17 +123,17 @@ inline double rate_TE(double T_gr_K, double a_gr, double q_gr) {
 // rate_gg — grain-grain charge transfer
 //   Attractive geometry (q1·q2 < 0).
 //   Symmetrizes J by averaging the two Coulomb focusing factors.
-//   rho_gr = 3 g/cm³ (silicate bulk density)
+//   rho_dust: bulk density of the grain material [g/cm³] (detail::grain_bulk_density)
 // ---------------------------------------------------------------------------
-inline double rate_gg(double T_K, double a1, double a2, double q1, double q2) {
+inline double rate_gg(double T_K, double a1, double a2, double q1, double q2,
+                      double rho_dust) {
   constexpr double k_B = phys::k_B;
   constexpr double pi = phys::pi;
   constexpr double qe = phys::qe;
-  constexpr double rho_gr = 3.0;  // [g/cm³]
 
   double a_sum = a1 + a2;
-  double m1 = (4.0 * pi / 3.0) * a1 * a1 * a1 * rho_gr;
-  double m2 = (4.0 * pi / 3.0) * a2 * a2 * a2 * rho_gr;
+  double m1 = (4.0 * pi / 3.0) * a1 * a1 * a1 * rho_dust;
+  double m2 = (4.0 * pi / 3.0) * a2 * a2 * a2 * rho_dust;
   double mu = m1 * m2 / (m1 + m2);  // reduced mass
 
   // J from q1 perspective: grain 2 attracts grain 1
@@ -229,7 +234,7 @@ inline const MrnQuadrature& mrn_quadrature() {
 //     [106..109]  X⁻  + gr⁻   ( 4 species, rate_gsrep)
 //     [110..139]  X¹⁺ + gr²⁻  (30 species, rate_gsatt)
 //     [140..141]  X²⁺ + gr²⁻  ( 2 species, rate_gsatt)
-//     [142..145]  thermionic emission  (q_gr = −1,0,+1,+2)
+//     [142..145]  thermionic emission  (charge before it: −2, −1, 0, +1)
 //     [146]       gr⁺  + gr⁻   (rate_gg, q1=+1, q2=−1)
 //     [147]       gr⁺  + gr²⁻  (rate_gg, q1=+1, q2=−2)
 //     [148]       gr²⁺ + gr²⁻  (rate_gg, q1=+2, q2=−2)
@@ -238,12 +243,14 @@ inline const MrnQuadrature& mrn_quadrature() {
 //   Parameters
 //     T_K    : gas temperature [K]
 //     T_gr_K : grain temperature [K]  (used only for thermionic emission)
+//     rho_dust : bulk density of the grain material [g/cm³] (used only for the
+//                grain masses of grain-grain collisions; detail::grain_bulk_density)
 //     k_charge : output array, length 150
 // ---------------------------------------------------------------------------
 //   want   : want(i) asks for entry i (the caller's kept slots); the others are
 //            not evaluated and stay 0.
 template <class Want>
-inline void react_grain_rates(double T_K, double T_gr_K,
+inline void react_grain_rates(double T_K, double T_gr_K, double rho_dust,
                               std::array<double, 150>& k_charge, Want want) {
   // ── Species mass table [g], derived from the canonical catalog ────────
   // Indexed by metal_grain Sp index.  This kernel only touches the gas-phase
@@ -282,13 +289,13 @@ inline void react_grain_rates(double T_K, double T_gr_K,
   };
 
   // ── Fill k_charge[0..149] ─────────────────────────────────────────────
-  // An ion-grain rate is pi a^2 v_th J(tau, nu) with v_th = sqrt(8 kB T/(pi m m_p)) and
+  // An ion-grain rate is pi a^2 v_th J(tau, nu) with v_th = sqrt(8 kB T/(pi m m_u)) and
   // J from rate_gsneu / rate_gsatt / rate_gsrep: the ion's mass enters through v_th
   // alone, so each charge combination's MRN average of pi a^2 J is taken once and
   // multiplied by each ion's v_th.
   k_charge.fill(0.0);
   int num = 0;
-  constexpr double k_B = phys::k_B, pi = phys::pi, m_p = phys::m_p,
+  constexpr double k_B = phys::k_B, pi = phys::pi, m_u = phys::m_u,
                    qe = phys::qe;
   enum class Focus { neutral, attractive, repulsive };
   auto avg_area_J = [&](Focus focus, double q_gs, double q_gr) {
@@ -308,17 +315,42 @@ inline void react_grain_rates(double T_K, double T_gr_K,
       return pi * a * a * J;
     });
   };
+  // The average depends on the charges through q_gs^2 (tau) and nu = q_gr / q_gs
+  // alone, so groups that share them (X+ on gr- and X- on gr+, ...) share it: it
+  // is kept per call by (focus, q_gs^2, nu), exactly the value it is for each.
+  struct AreaJ {
+    Focus focus;
+    double qq, nu, value;
+  };
+  std::array<AreaJ, 11> area_kept;
+  int n_area = 0;
+  auto area_J_of = [&](Focus focus, double q_gs, double q_gr) {
+    const double qq = q_gs * qe * (q_gs * qe), nu = q_gr / q_gs;
+    for (int i = 0; i < n_area; ++i)
+      if (area_kept[i].focus == focus && area_kept[i].qq == qq &&
+          area_kept[i].nu == nu)
+        return area_kept[i].value;
+    const double v = avg_area_J(focus, q_gs, q_gr);
+    if (n_area < 11) area_kept[n_area++] = {focus, qq, nu, v};
+    return v;
+  };
+  // The thermal speed of an ion, taken once per call (an ion meets several grain
+  // charges).
+  std::array<double, mass.size()> v_th;
+  v_th.fill(-1.0);
+  auto v_th_of = [&](int sp) {
+    if (v_th[sp] < 0.0) v_th[sp] = std::sqrt(8.0 * k_B * T_K / (pi * mass[sp] * m_u));
+    return v_th[sp];
+  };
   // n ions (species x[0..n-1]) of charge q_gs on grains of charge q_gr.
   auto ion_group = [&](const int* x, int n, Focus focus, double q_gs,
                        double q_gr) {
     bool any = false;
     for (int i = 0; i < n; ++i) any = any || want(num + i);
     if (any) {
-      const double area_J = avg_area_J(focus, q_gs, q_gr);
+      const double area_J = area_J_of(focus, q_gs, q_gr);
       for (int i = 0; i < n; ++i) {
-        if (want(num + i))
-          k_charge[num + i] =
-              area_J * std::sqrt(8.0 * k_B * T_K / (pi * mass[x[i]] * m_p));
+        if (want(num + i)) k_charge[num + i] = area_J * v_th_of(x[i]);
       }
     }
     num += n;
@@ -340,13 +372,13 @@ inline void react_grain_rates(double T_K, double T_gr_K,
   ion_group(x1p, 30, Focus::attractive, 1.0, -2.0);  // X¹⁺ + gr²⁻
   ion_group(x2p, 2, Focus::attractive, 2.0, -2.0);   // X²⁺ + gr²⁻
 
-  // ── (5) Thermionic emission: gr^{q} → gr^{q+1} + e⁻  (4 entries) ─────
-  // q_gr cycles: −1, 0, +1, +2
+  // ── (5) Thermionic emission: gr^{Z} → gr^{Z+1} + e⁻  (4 entries) ─────
+  // Z (the charge before the emission) cycles: −2, −1, 0, +1
   for (int iq = 0; iq < 4; ++iq) {
-    const double q_gr = -1.0 + iq;
+    const double Z = -2.0 + iq;
     if (want(num))
       k_charge[num] =
-          mrn_avg1([&](double a) { return detail::rate_TE(T_gr_K, a, q_gr); });
+          mrn_avg1([&](double a) { return detail::rate_TE(T_gr_K, a, Z); });
     ++num;
   }
 
@@ -354,12 +386,14 @@ inline void react_grain_rates(double T_K, double T_gr_K,
   // The 2-D MRN average of rate_gg.  rate_gg is symmetric in (a1, a2), so each
   // unordered pair of quadrature points is summed once (twice its weight off the
   // diagonal), and its size-only factors pi (a1+a2)^2 sqrt(8 kB/(pi mu)) w1 w2 are
-  // computed once; per temperature only the two focusing factors remain.
+  // computed once, with mu for a bulk density of 1 g/cm³; per call the factor
+  // rho_dust^(-1/2) (mu is proportional to the density) and the two focusing
+  // factors remain.
   struct GrainPair {
     double a_sum, factor;
   };
   static const std::vector<GrainPair> pairs = [&q] {
-    constexpr double rho_gr = 3.0;               // [g/cm³], as in rate_gg
+    constexpr double rho_gr = 1.0;               // [g/cm³]; see rho_dust below
     std::vector<std::pair<double, double>> pts;  // (radius, weight)
     for (int itn = 0; itn < Nint1; ++itn)
       pts.push_back({q.a[0][itn], q.wt[0][itn]});
@@ -380,39 +414,58 @@ inline void react_grain_rates(double T_K, double T_gr_K,
     }
     return v;
   }();
-  auto grain_grain = [&](double q1, double q2) {
-    double val = 0.0;
-    for (const GrainPair& pr : pairs) {
-      const double tau1 = pr.a_sum * k_B * T_K / (q1 * qe * (q1 * qe));
-      const double nu1 = q2 / q1;
-      const double J1 =
-          (1.0 - nu1 / tau1) * (1.0 + std::sqrt(2.0 / (tau1 - 2.0 * nu1)));
-      const double tau2 = pr.a_sum * k_B * T_K / (q2 * qe * (q2 * qe));
-      const double nu2 = q1 / q2;
-      const double J2 =
-          (1.0 - nu2 / tau2) * (1.0 + std::sqrt(2.0 / (tau2 - 2.0 * nu2)));
-      val += pr.factor * (J1 + J2);
+  // Focusing factor of grain charge q_gs approaching charge q_gr, pair radius a_sum,
+  // from tau = a_sum k_B T / (q_gs e)^2 (tau_of) and nu = q_gr / q_gs.
+  auto tau_of = [&](double a_sum, double q_gs) {
+    return a_sum * k_B * T_K / (q_gs * qe * (q_gs * qe));
+  };
+  auto focus_J = [&](double tau, double nu) {
+    return (1.0 - nu / tau) * (1.0 + std::sqrt(2.0 / (tau - 2.0 * nu)));
+  };
+  // The rate sums J(q1 -> q2) + J(q2 -> q1) over the pairs, of (q1, q2) = (1, -1),
+  // (1, -2) and (2, -2), in one loop over the pairs (each sum takes its terms in the
+  // pairs' order).  tau depends on q_gs^2: tau of q_gs = -2 is that of 2.  For
+  // q2 = -q1 the two focusing factors are equal (tau and nu are even in the sign of
+  // the charges), and the rates of (q1, q2) and (q2, q1) are equal (the same two
+  // terms, added in the other order), so each is computed once; the results equal
+  // the term-by-term sum bit for bit.
+  const int num_11 = num, num_12 = num + 1, num_22 = num + 2;
+  const bool want_11 = want(num_11), want_12 = want(num_12) || want(num_12 + 2),
+             want_22 = want(num_22);
+  double val_11 = 0.0, val_12 = 0.0, val_22 = 0.0;
+  for (const GrainPair& pr : pairs) {
+    const double tau_1 = tau_of(pr.a_sum, 1.0), tau_2 = tau_of(pr.a_sum, 2.0);
+    if (want_11) {
+      const double J = focus_J(tau_1, -1.0 / 1.0);
+      val_11 += pr.factor * (J + J);
     }
-    return std::sqrt(T_K) * val / 2.0 / (q.sum_ana * q.sum_ana);
+    if (want_12)
+      val_12 += pr.factor * (focus_J(tau_1, -2.0 / 1.0) + focus_J(tau_2, 1.0 / -2.0));
+    if (want_22) {
+      const double J = focus_J(tau_2, -2.0 / 2.0);
+      val_22 += pr.factor * (J + J);
+    }
+  }
+  auto grain_grain = [&](double val) {
+    return std::sqrt(T_K / rho_dust) * val / 2.0 / (q.sum_ana * q.sum_ana);
   };
   // gr⁺  + gr⁻   → gr⁰  + gr⁰
-  if (want(num)) k_charge[num] = grain_grain(1.0, -1.0);
-  ++num;
+  if (want_11) k_charge[num_11] = grain_grain(val_11);
   // gr⁺  + gr²⁻  → gr⁰  + gr⁻
-  if (want(num)) k_charge[num] = grain_grain(1.0, -2.0);
-  ++num;
+  if (want_12) k_charge[num_12] = grain_grain(val_12);
   // gr²⁺ + gr²⁻  → gr⁺  + gr⁻
-  if (want(num)) k_charge[num] = grain_grain(2.0, -2.0);
-  ++num;
+  if (want_22) k_charge[num_22] = grain_grain(val_22);
+  num += 3;
   // gr²⁺ + gr⁻   → gr⁺  + gr⁰   (last entry: num intentionally not
-  // incremented)
-  if (want(num)) k_charge[num] = grain_grain(2.0, -1.0);
+  // incremented): the rate of gr⁺ + gr²⁻ (the same two terms).
+  if (want(num)) k_charge[num] = k_charge[num_12];
+  if (!want(num_12)) k_charge[num_12] = 0.0;
   // num == 149 here; k_charge[0..149] fully populated (150 entries total)
 }
 
-inline void react_grain_rates(double T_K, double T_gr_K,
+inline void react_grain_rates(double T_K, double T_gr_K, double rho_dust,
                               std::array<double, 150>& k_charge) {
-  react_grain_rates(T_K, T_gr_K, k_charge, [](int) { return true; });
+  react_grain_rates(T_K, T_gr_K, rho_dust, k_charge, [](int) { return true; });
 }
 
 }  // namespace arche

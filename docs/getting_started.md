@@ -55,7 +55,7 @@ Binaries are generated under `build/src/apps/...`: the collapse applications
 `arche_collapse_metal_minimal`), the standalone chemistry demos (`prim_chem`,
 `metal_chem`), and `magnetic_reynolds`, which evaluates the Ohmic and ambipolar
 diffusivities and the magnetic Reynolds number along a collapse output (see
-`docs/parameters.md` and `docs/magnetic_resistivity.md`).
+`docs/parameters.md` and `docs/physics/09_magnetic_diffusivity.md`).
 
 ## Python setup
 
@@ -122,6 +122,28 @@ Build, install (`find_package(arche)`), and consume (`find_package` /
 `add_subdirectory` / `FetchContent`) instructions, plus standalone runnable
 examples, live in **[`integration/`](../integration/README.md)**.
 
+### Floating-point flags of the host (`-ffast-math`, icx)
+
+The kernel headers (`solve/chemistry.h`, `solve/integrator.h`, ...) are templates: a host
+that includes them compiles them with the host's own flags, and `arche::arche` does not
+export ARCHE's flags. Compile host code with `-fno-fast-math` (icx/icpx
+`-fp-model=precise`) and remove any explicit `-ffinite-math-only`.
+
+Fast-math is unsupported. Reassociation, approximate reciprocals, changes to signed
+zero handling and contraction can change results. The C and C++ headers warn once
+per translation unit when `__FAST_MATH__` or `__FINITE_MATH_ONLY__` is nonzero.
+Define `ARCHE_ALLOW_FAST_MATH` before including any ARCHE header to silence the
+warning. This changes neither the checks nor the compiler's arithmetic.
+
+- With `__FAST_MATH__` or `__FINITE_MATH_ONLY__` nonzero, the compiler may fold
+  `std::isnan` and `std::isfinite` to constants. ARCHE's `is_finite`, `is_nan` and
+  `is_inf` then test the IEEE 754 bits as integers. Otherwise they call `<cmath>` directly.
+- icx/icpx with `-fp-model=precise` followed by `-ffinite-math-only` sets neither macro:
+  there is no warning, and the NaN and Inf checks are lost. Do not combine them.
+- Comparisons such as `!(x > 0.0)` and arithmetic on Inf still follow the host's flags.
+- For callers using only the C API (`arche_capi.h`), the library's build flags govern
+  its internal checks. The host's flags still affect its own code.
+
 ## More details
 
 - Full parameter reference: `docs/parameters.md`
@@ -129,4 +151,6 @@ examples, live in **[`integration/`](../integration/README.md)**.
 - Resample tool reference: `tools/resample_collapse.md`
 - API reference: `docs/api_reference.md`
 - Output schema: `docs/output_schema.md`
+- Physical model and the sources of its equations and rate coefficients: `docs/physics/README.md`
+- Numerical methods and their sources: `docs/numerics/README.md`
 - Changes between releases: `docs/release_notes.md`

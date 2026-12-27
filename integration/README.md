@@ -47,16 +47,16 @@ This installs:
 ```
 _prefix/
 ├─ include/arche/api/{arche_api.h, arche_capi.h}
-│  └─ core/{state.h, species_index.h, species_catalog.h}
+│  └─ core/{state.h, species_index.h, species_catalog.h, fast_math.h}
 └─ lib/
    ├─ libarche.a
    └─ cmake/arche/{archeConfig.cmake, archeConfigVersion.cmake, archeTargets.cmake}
 ```
 
 Only the lightweight facade headers are installed — the closure reachable from
-`api/arche_api.h` (`-> core/state.h -> core/species_index.h -> core/species_catalog.h`)
-plus the standalone `api/arche_capi.h`. The
-Eigen/HDF5-dependent kernel headers (`solve/chemistry.h`, `core/newton.h`,
+`api/arche_api.h` (`-> core/state.h -> core/species_index.h -> core/species_catalog.h`),
+the standalone `api/arche_capi.h`, and `core/fast_math.h`, which both include. The
+Eigen/HDF5-dependent kernel headers (`solve/chemistry.h`, `solve/integrator.h`,
 `kinetics/topology.h`, …), and the internal `thermo/*.h` EOS headers are
 intentionally **not** shipped. Use the facade thermodynamic query functions;
 do not include internal EOS headers. This preserves the
@@ -72,7 +72,7 @@ Set `-DARCHE_INSTALL=OFF` to skip generating these rules.
 cmake_minimum_required(VERSION 3.18)
 project(my_app LANGUAGES CXX)
 
-find_package(arche REQUIRED)            # pulls in Eigen3 + HDF5 transitively
+find_package(arche REQUIRED)            # brings Eigen3 and the HDF5 library along
 
 add_executable(my_app my_app.cc)
 target_link_libraries(my_app PRIVATE arche::arche)
@@ -85,11 +85,10 @@ cmake -B build -S . -DCMAKE_PREFIX_PATH=/path/to/_prefix
 cmake --build build
 ```
 
-> `archeConfig.cmake` re-runs `find_dependency(Eigen3)` and
-> `find_dependency(HDF5 COMPONENTS C)`, so those must be discoverable on the
-> consuming machine. The HDF5 library is recorded by absolute path, so the
-> install is not relocatable across machines with different HDF5 layouts —
-> re-install on the target machine if needed.
+> `archeConfig.cmake` re-runs `find_dependency(Eigen3)`, so Eigen must be
+> discoverable on the consuming machine. The HDF5 library is recorded by
+> absolute path, so the install is not relocatable across machines with
+> different HDF5 layouts — re-install on the target machine if needed.
 
 ### B. `add_subdirectory` (vendored source, no install)
 
@@ -272,25 +271,65 @@ The same registry layer provides read-only composition-to-EOS maps:
 double mu = model_mu_from_y(*scratch);                    // [m_p]
 double gamma = model_gamma_from_y(*scratch, fluid.T_K);  // dimensionless
 double T_K = model_T_from_e(*scratch, fluid.e_cgs);      // K; e in erg g^-1
+double e_cgs = model_e_from_T(*scratch, fluid.T_K);      // erg g^-1
 ```
 
-They do not modify stored cell values. `mu` and `gamma` use the same internal
-EOS implementation and operation order as the chemistry kernel for identical
-`y,T`; that implementation is private and is not an installed extension API.
-`gamma` requires a positive finite temperature and returns quiet NaN otherwise.
+They do not modify stored cell values. `mu`, `gamma` and `e` use the same
+internal EOS implementation and operation order as the chemistry kernel for
+identical `y,T`; that implementation is private and is not an installed
+extension API. `gamma` and `e` require a positive finite temperature and return
+quiet NaN otherwise. `e` is the specific internal energy of the kernel's energy
+equation, `e = k_B [1.5 S_atoms T + e_H2(T) y_H2] / [(1+4yHe)m_p]`, with
+`e_H2(T)` [K] the internal energy of one H₂ molecule (rotation and vibration
+included): the integral over `T` of the heat capacity whose `c_P/c_V` is
+`gamma`. It is not `k_B T / ((gamma - 1) mu m_p)` where H₂ is rotationally or
+vibrationally excited (0.81 times that at 200 K in fully molecular gas): convert
+between your energy and `T` with `model_e_from_T` and `model_T_from_e`.
 The energy inverse searches `[1, 10^12] K`, clamps finite out-of-range energies
-to those endpoints, propagates a NaN energy, and uses
-`e = k_B T [1.5 S_atoms + c_H2(T)y_H2] / [(1+4yHe)m_p]`. `c_H2()` is continuous
-across `1000 K`: it evaluates the rotational partition functions without
-switching to the classical limit, and the change in the number of summed
-rotational states there leaves a `2.2e-14` relative step. So
-`e(T)` is monotone over the bracket and the returned root is unique.
-Secant iteration in log T finds it (log-space bisection where the iteration does
-not converge). Measured round trips on H₂-dominated compositions stay within
-`1.3e-11` in relative temperature over the whole bracket (worst near `1.3 K`),
-and within `1.6e-12` for `T ≥ 10 K`.
+to those endpoints and propagates a NaN energy. `e(T)` increases strictly over
+the bracket (the rotational sums are continuous across `1000 K`), so the
+returned root is unique. Secant iteration in log T finds it (log-space bisection
+where the iteration does not converge). Measured round trips stay within
+`8.8e-15` in relative temperature over the whole bracket.
 The C query functions return quiet NaN for a NULL cell; the C reset function
 treats NULL as a no-op.
+
+### Hosts whose fields are `float` (or `double`) — `HostCell<Real>`
+
+A host built with its own floating-point type `Real` passes a fluid cell's
+values in that type through `HostCell<Real>` and `model_step` (C:
+`ArcheHostCellF` / `ArcheHostCellD`, `arche_model_step_host_f` / `_d`) and
+receives `y`, `mu`, `gamma` and the rates (`ChemFullRatesOf<Real>`; C
+`ArcheChemFullRatesF` for `float`) in that type; the overload follows the type,
+so the same code builds in `float` and in `double`. Next to `y` the host keeps
+the element totals of each cell (`kNumElementTotals` values of `Real`, from
+`model_element_totals` of the initial `y`):
+
+```cpp
+model_element_totals(*model, fluid.y, fluid.totals);      // once per fluid cell
+// every step; the registry cell is used as above (reset before a reused
+// scratch cell takes another fluid cell; the step does not reset it):
+HostCell<Real> c{fluid.y, fluid.totals, fluid.nH, fluid.T, fluid.mu, fluid.gamma};
+ChemFullRatesOf<Real> rates = model_step(*model, *scratch, c, dt, params, shielding);
+if (!rates.solver_failed) { fluid.mu = c.mu; fluid.gamma = c.gamma; }
+```
+
+The kernel still computes in `double`. In `double` the step is the copy of the
+values into the registry cell, `model_step` and the copy back: the results of
+the calls above, bit for bit. In `float`, rounding `y` at every store would
+make the element totals drift with the number of steps; the step moves `y` back
+onto the cell's totals and onto zero net charge (`model_cell_set_y_float` /
+`model_cell_get_y_float`, which a host may also call itself). The totals belong
+to each cell, so the cells may differ in composition (a host that mixes gas
+carries them with it). `dt`, `ChemParams` and `ChemShielding` stay `double`: a
+`float` time step (Athena++ and AthenaK with single precision) converts exactly.
+In `float`, an abundance whose change in one step is below about 1e-6 of itself
+loses accuracy, and below about 3e-8 it stays at its stored value: a host whose
+time step is much shorter than the chemical times calls the chemistry of such
+cells less often, with the summed time step, or keeps `y` in `double`.
+See [`docs/api_reference.md`](../docs/api_reference.md) §7.6 for the order of
+the totals, the grains, the errors, what the restoration does not cover, and a
+measurement.
 
 ## Linking by hand (non-CMake)
 

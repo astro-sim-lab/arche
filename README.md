@@ -25,10 +25,13 @@ For setup and full usage details, see:
 - `docs/parameters.md`
 - `docs/api_reference.md`
 - `docs/output_schema.md`
-- `docs/magnetic_resistivity.md` (Ohmic and ambipolar diffusivities)
+- `docs/physics/README.md` (physical model and its sources; Ohmic and ambipolar diffusivities in `docs/physics/09_magnetic_diffusivity.md`)
+- `docs/numerics/README.md` (numerical methods and their sources: time integration, Newton iteration, linear systems, conservation)
 - `integration/README.md` (using ARCHE as a library)
-- `docs/release_notes.md` (changes between releases, migration from 1.x)
-- `tests/collapse/README.md` (collapse tests run on every pull request, and locally with `tools/ci/run_local.sh`)
+- `docs/release_notes.md` (changes between releases, updating from 2.0.1 and 1.x)
+- `tests/collapse/README.md` (collapse tests run on pull requests that change the code, data, build or tests, and locally with `tools/ci/run_local.sh`)
+- `tests/ff_gamma/README.md` (tests of the gamma-dependent collapse factor, run with the collapse tests, and locally with `tools/ci/run_ff_gamma.sh`)
+- `tests/api/README.md` (tests of the public C++ and C API of libarche, run with the collapse tests, and locally with `tools/ci/run_api.sh`)
 
 Official companion tool:
 - [ResiTable](https://github.com/astro-sim-lab/resitable)
@@ -41,10 +44,10 @@ Official companion tool:
 
 | Mode    | n<sub>H,init</sub> [cm⁻³] | n<sub>H,stop</sub> [cm⁻³] |
 |---------|:--------------------------:|:--------------------------:|
-| prim    | 0.1                        | 10²³                       |
-| metal   | 0.1                        | 10²³                       |
+| prim    | 0.1                        | 10²¹                       |
+| metal   | 0.1                        | 10²¹                       |
 
-n<sub>H,stop</sub> is the default density ceiling (`PRIM_XNH_STOP` / `METAL_XNH_STOP`); there is no temperature ceiling.
+n<sub>H,stop</sub> is the default density ceiling (`PRIM_XNH_STOP` / `METAL_XNH_STOP`); there is no temperature ceiling.  Set `*_XNH_STOP=1e23` to run to 10²³ cm⁻³; see the range of validity in [docs/physics/01_collapse_dynamics.md](docs/physics/01_collapse_dynamics.md#124-end-of-a-run).
 
 ### Input parameters
 

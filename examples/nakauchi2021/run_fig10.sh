@@ -40,15 +40,24 @@ fi
 
 mkdir -p "${OUT}"
 export METAL_XNH_STOP=1e23 METAL_OUTPUT_STRIDE=20 METAL_OUTDIR="${OUT}"
+# The model choices are the defaults (docs/parameters.md).  For the choices of
+# 2.0.1 (the grain energy balance is that of the paper, eq. 10), uncomment:
+# export METAL_H2HEAT_NCR=omukai2000 METAL_GRAIN_BALANCE=tgas_field \
+#   METAL_PHOTO_REVERSE_FIELD=tgas
 
+# The paper's runs at zeta_ion = 0 have no ionization source (Sect. 3.1):
+# switch off the long-lived radionuclide term there, which does not scale
+# with zeta_ion (an empty METAL_LRA_RATE keeps the default).
 run_one() {
-  local z="$1" zeta="$2" net="$3" bin
+  local z="$1" zeta="$2" net="$3" bin lra=""
+  [[ "${zeta}" == 0 ]] && lra=0
   if [[ "${net}" == min ]]; then
     bin=arche_collapse_metal_minimal
   else
     bin=metal_collapse
   fi
-  METAL_Z_METAL="${z}" METAL_ZETA0="${zeta}" "${BIN}/${bin}" \
+  METAL_Z_METAL="${z}" METAL_ZETA0="${zeta}" METAL_LRA_RATE="${lra}" \
+    "${BIN}/${bin}" \
     > "${OUT}/log_${net}_z${z}_cr${zeta}.log" 2>&1
 }
 

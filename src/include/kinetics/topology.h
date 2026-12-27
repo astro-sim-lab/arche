@@ -50,14 +50,15 @@ struct Reaction {
   int n_products = 0;              // product body count        (was npro)
   // Detailed-balance mass factor.  For a reversible reaction it is the
   // translational-mass part of the equilibrium constant,
-  //   Cmass = (Π reactant masses / Π product masses)^(3/2)   [masses in grams],
+  //   Cmass = (Π reactant masses / Π product masses)^(3/2)
+  // with the catalog masses in grams (core/species_catalog.h, times phys::m_u),
   // the (2π k_B T/h²)^(3/2·Δn) and partition-function parts being applied
   // separately when the reverse rate is assembled.  It also acts as a
   // reversibility control: 0.0 forces the reverse rate to zero (forward-only
   // reactions, e.g. grain charge transfer), and 1.0 is used as a unit sentinel
-  // where no mass-weighted reverse is intended.  Stored as a literal rather
-  // than derived at run time: the tabulated values are reduced-precision and
-  // the 0.0 / 1.0 sentinels are not reproducible from the masses alone.
+  // where no mass-weighted reverse is intended.  Stored as a literal (6
+  // significant digits) rather than derived at run time: the 0.0 / 1.0
+  // sentinels are not reproducible from the masses alone.
   double Cmass = 0.0;
   double delE = 0.0;  // reaction energy |ΔE| [erg]
 };

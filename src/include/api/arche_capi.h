@@ -3,6 +3,8 @@
 // https://github.com/astro-sim-lab/arche/blob/main/LICENSE
 #ifndef SRC_INCLUDE_API_ARCHE_CAPI_H_
 #define SRC_INCLUDE_API_ARCHE_CAPI_H_
+
+#include "../core/fast_math.h"
 // ---------------------------------------------------------------------------
 // arche_capi.h — C ABI for libarche
 //
@@ -81,7 +83,7 @@ typedef struct {
   double Z_metal;      // metallicity [Z_sun] (metal)
   double T_cr_desorp;  // effective CR desorption spike temperature [K]
   double H, H2, He;    // LTE-interpolation abundances (filled by kernel)
-  double J_H2, J_H2O, J_tot;  // UV radiation field strengths (metal)
+  double J_H2, J_H2O, J_tot;  // surface abundances y(H2_p), y(H2O_p), y(H_c)+y(D_c) (filled by kernel; not radiation fields)
   double internal_max_step;   // internal step bound [s]; infinity = none
   // Error control of the integrator (see ChemParams in core/state.h).
   double rtol, atol, rtol_T;   // relative / absolute (per H) / temperature
@@ -89,16 +91,160 @@ typedef struct {
   int use_saha;                // 1 = Saha regime above saha_threshold_nH
   double saha_threshold_nH;    // [cm^-3]
   double saha_nonthermal_tol;  // allowed non-thermal shift of y_e (0 = never)
+  // Mass per H nucleus m_H (rho = n_H m_H; arche::MassPerH, core/state.h):
+  // ARCHE_MASS_PER_H_CONSTANT (default, (1 + 4 * 8.33e-2) m_p) or
+  // ARCHE_MASS_PER_H_COMPOSITION (m_p sum_i A_i y_i of the cell's y, A_i the
+  // nucleons of species i).  Another value makes the step fail with
+  // ARCHE_ERR_INVALID_ARGUMENT.
+  int mass_per_h;
+  // Time discretisation of the network steps (arche::Integrator, core/state.h):
+  // ARCHE_INTEGRATOR_BACKWARD_EULER (default) or ARCHE_INTEGRATOR_BE_BDF2.  Another
+  // value makes the step fail with ARCHE_ERR_INVALID_ARGUMENT (offset 156 on the
+  // 64-bit ABIs).
+  int integrator;
+  // Three model choices (core/state.h), each an int holding one of the
+  // ARCHE_* values below; arche_chem_params_init() sets the C++ defaults
+  // (EmitterField, Mix, Cascade).  TgasField, Tgas and Omukai2000, the
+  // defaults before, leave every result as before the fields existed.  Another
+  // value makes the step fail with
+  // ARCHE_ERR_INVALID_ARGUMENT for every model.  h2heat_ncr = Cascade uses the
+  // default sub-options (ChemParams::h2heat_cascade is not mirrored).
+  // Appended after integrator, so no earlier offset moves; the struct grows
+  // from 160 to 176 bytes on the 64-bit ABIs -- rebuild hosts against this
+  // header.
+  int grain_balance;        // grain energy balance (arche::GrainBalance)
+  int photo_reverse_field;  // field of the photon reverses (arche::PhotoReverseField)
+  int h2heat_ncr;           // n_cr of the H2 formation heating (arche::H2HeatNcr)
+  // Chemistry integrator (arche::ChemSolver, core/state.h): ARCHE_SOLVER_*.  Offset 172
+  // on the 64-bit ABIs, in what was the tail padding after h2heat_ncr.
+  int solver;
+  double substep_eps;           // per_species_substep: sub-step factor eps [-]
+  double substep_max_n_nuclei;  // per_species_substep: backward_euler_adaptive above this rho/m_p [cm^-3]
+  // ARCHE_SOLVER_BACKWARD_EULER_ONE_STEP_CHECKED: the call is redone with backward_euler_adaptive when y(H2) or
+  // y(e) changed by more than check_dlog_y [dex], y(HD) by more than check_dlog_y_HD
+  // [dex], or T by more than check_dlog_T [dex] where the larger of the start and end T
+  // is >= check_T_min [K] (finite, >= 0; 0 = everywhere), check_dlog_T_cold [dex] below
+  // it; the four bounds finite and > 0.  Offsets 192, 200, 208, 216, 224.
+  double check_dlog_y;
+  double check_dlog_T;
+  double check_T_min;
+  double check_dlog_T_cold;
+  double check_dlog_y_HD;
+  // Gas continuum emission and depth (arche::ContEmission): ARCHE_CONT_EMISSION_MODEL_DEFAULT
+  // (the default of arche_chem_params_init: ABUNDANCES_TAU on the primordial cell,
+  // LTE_TABLE on the metal cell), LTE_TABLE, ABUNDANCES or ABUNDANCES_TAU. Another
+  // value, or ABUNDANCES on the metal cell, makes the step fail with
+  // ARCHE_ERR_INVALID_ARGUMENT. A host that fills the struct without
+  // arche_chem_params_init and leaves the field 0 gets LTE_TABLE.  Offset 232.
+  int cont_emission;
+  // Continuum escape fraction (arche::ContEscape): ARCHE_CONT_ESCAPE_MODEL_DEFAULT (the
+  // default of arche_chem_params_init: SMOOTH for primordial and metal ABUNDANCES_TAU,
+  // STEP for metal LTE_TABLE), ARCHE_CONT_ESCAPE_STEP or ARCHE_CONT_ESCAPE_SMOOTH.
+  // Unknown values and SMOOTH with metal LTE_TABLE give ARCHE_ERR_INVALID_ARGUMENT.
+  // A host that fills the struct without arche_chem_params_init and leaves the field 0 gets STEP.
+  // Offset 236.
+  int cont_escape;
+  // Lyman-Werner cross-shielding (arche::LwCrossShield): ARCHE_LW_CROSS_SHIELD_WG11
+  // (default; H I shields H2 and HD, H2 shields HD, Wolcott-Green & Haiman 2011) or
+  // ARCHE_LW_CROSS_SHIELD_NONE. Another value makes the step fail with
+  // ARCHE_ERR_INVALID_ARGUMENT. Offset 240.
+  int lw_cross_shield;
+  // Entrance levels of the case-B photon reverse (arche::PhotoReverseLevels):
+  // ARCHE_PHOTO_REVERSE_LEVELS_POPULATIONS (default; weighted by the H(n)
+  // populations of the local excitation solve) or ARCHE_PHOTO_REVERSE_LEVELS_LTE
+  // (the coefficients before the field). Another value makes the step fail with
+  // ARCHE_ERR_INVALID_ARGUMENT. Offset 244.
+  int photo_reverse_levels;
+  // HD line cooling coefficient (arche::HdCooling): ARCHE_HD_COOLING_NCR (the default of
+  // arche_chem_params_init; between the low-density and LTE limits) or
+  // ARCHE_HD_COOLING_LIPOVKA2005 (Lipovka et al. 2005 eq. 4 at every T, the coefficient
+  // before the field). Another value makes the step fail with
+  // ARCHE_ERR_INVALID_ARGUMENT. A zero-initialized struct selects LIPOVKA2005.
+  // Offset 248 on 64-bit ABIs.
+  int hd_cooling;
+  // Rate coefficient of D+ + H2 -> H+ + HD (arche::DplusH2Rate): ARCHE_DPLUS_H2_RATE_GA08
+  // (0, the default of arche_chem_params_init: the Glover & Abel 2008 No. 39 fit, the rate
+  // before the field), _CONSTANT (1.6e-9 cm^3 s^-1), _LANGEVIN (2.1e-9) or _FAURE2024
+  // (1.5e-9). Another value makes the step fail with ARCHE_ERR_INVALID_ARGUMENT. A host
+  // that uses zero-initialized storage selects GA08. Offset 252 on 64-bit ABIs.
+  int dplus_h2_rate;
 } ArcheChemParams;
+
+// Values of ArcheChemParams::mass_per_h (= arche::MassPerH).
+enum { ARCHE_MASS_PER_H_CONSTANT = 0, ARCHE_MASS_PER_H_COMPOSITION = 1 };
+// Values of ArcheChemParams::integrator (= arche::Integrator).
+enum { ARCHE_INTEGRATOR_BACKWARD_EULER = 0, ARCHE_INTEGRATOR_BE_BDF2 = 1 };
+// Values of ArcheChemParams::solver (= arche::ChemSolver; 1 is not used) and
+// cont_emission (= arche::ContEmission). Another value makes the step fail with
+// ARCHE_ERR_INVALID_ARGUMENT.
+enum {
+  ARCHE_SOLVER_BACKWARD_EULER_ADAPTIVE = 0,
+  ARCHE_SOLVER_PER_SPECIES_SUBSTEP = 2,
+  ARCHE_SOLVER_ROSENBROCK_RODAS3 = 3,
+  ARCHE_SOLVER_BACKWARD_EULER_ONE_STEP_CHECKED = 4
+};
+enum {
+  ARCHE_CONT_EMISSION_LTE_TABLE = 0,
+  ARCHE_CONT_EMISSION_ABUNDANCES = 1,
+  ARCHE_CONT_EMISSION_MODEL_DEFAULT = 2,
+  ARCHE_CONT_EMISSION_ABUNDANCES_TAU = 3
+};
+// Values of ArcheChemParams::cont_escape (= arche::ContEscape).
+enum {
+  ARCHE_CONT_ESCAPE_STEP = 0,
+  ARCHE_CONT_ESCAPE_SMOOTH = 1,
+  ARCHE_CONT_ESCAPE_MODEL_DEFAULT = 2
+};
+// Values of ArcheChemParams::lw_cross_shield (= arche::LwCrossShield).
+enum { ARCHE_LW_CROSS_SHIELD_NONE = 0, ARCHE_LW_CROSS_SHIELD_WG11 = 1 };
+// Values of ArcheChemParams::photo_reverse_levels (= arche::PhotoReverseLevels).
+enum { ARCHE_PHOTO_REVERSE_LEVELS_LTE = 0, ARCHE_PHOTO_REVERSE_LEVELS_POPULATIONS = 1 };
+// Values of ArcheChemParams::hd_cooling (= arche::HdCooling).
+enum { ARCHE_HD_COOLING_LIPOVKA2005 = 0, ARCHE_HD_COOLING_NCR = 1 };
+// Values of ArcheChemParams::dplus_h2_rate (= arche::DplusH2Rate).
+enum {
+  ARCHE_DPLUS_H2_RATE_GA08 = 0,
+  ARCHE_DPLUS_H2_RATE_CONSTANT = 1,
+  ARCHE_DPLUS_H2_RATE_LANGEVIN = 2,
+  ARCHE_DPLUS_H2_RATE_FAURE2024 = 3
+};
+
+// Values of ArcheChemParams::grain_balance (= arche::GrainBalance).
+enum {
+  ARCHE_GRAIN_BALANCE_TGAS_FIELD = 0,  // the default before EMITTER_FIELD
+  // ARCHE_GRAIN_BALANCE_OMUKAI2005 = 1,  // omukai2005 disabled; 1 is refused
+  ARCHE_GRAIN_BALANCE_EMITTER_FIELD = 2  // default
+};
+
+// Values of ArcheChemParams::photo_reverse_field (= arche::PhotoReverseField).
+enum {
+  ARCHE_PHOTO_REVERSE_FIELD_TGAS = 0,  // the default before MIX
+  ARCHE_PHOTO_REVERSE_FIELD_MIX = 1    // default
+};
+
+// Values of ArcheChemParams::h2heat_ncr (= arche::H2HeatNcr).
+enum {
+  ARCHE_H2HEAT_NCR_OMUKAI2000 = 0,  // the default before CASCADE
+  ARCHE_H2HEAT_NCR_LIQUE2015 = 1,
+  ARCHE_H2HEAT_NCR_LIQUE2015_EXTRAP = 2,
+  ARCHE_H2HEAT_NCR_LIQUE2015_L20 = 3,
+  ARCHE_H2HEAT_NCR_CASCADE = 4  // default
+};
 
 typedef struct {
   double zeta;                // effective CR ionization rate [s^-1]
-  double Nc_H, Nc_H2, Nc_HD;  // column densities [cm^-2]
-  double cnt_column;  // continuum shielding column rho*L [g cm^-2] (0 = thin)
+  double Nc_H, Nc_H2, Nc_HD;  // one-sided column densities [cm^-2]
+  double cnt_column;  // one-sided continuum column rho*L [g cm^-2] (0 = thin)
   double J_LW21;      // Lyman-Werner intensity [10^-21 erg/s/cm^2/Hz/sr]
-  double Nc_CO, Nc_OH, Nc_H2O, Nc_CII, Nc_CI, Nc_OI;  // metal column densities
+  double Nc_CO, Nc_OH, Nc_H2O, Nc_CII, Nc_CI, Nc_OI;  // one-sided, [cm^-2]
   double zeta_X;  // X-ray HI primary photoionization rate [s^-1]
   double E_X_eV;  // representative X-ray photon energy [eV]
+  // H- photodetachment rate relative to a spectrum flat in J_nu from 0.74 to
+  // 13.6 eV at the same J_LW21 (ChemShielding::Hm_photodetach, core/state.h):
+  // k_H- = 1.1e-10 J_LW21 Hm_photodetach [s^-1]; arche_chem_shielding_init()
+  // sets the default 1.  Appended after E_X_eV (append-only tail).  ABI-BREAKING:
+  // the struct grew by one double -- rebuild header and library together.
+  double Hm_photodetach;
 } ArcheChemShielding;
 
 typedef struct {
@@ -135,6 +281,12 @@ typedef struct {
   int rejections_by_reason[ARCHE_SOLVE_COUNT];
   int last_failure_run;
   double last_failure_run_h;
+  // ARCHE_SOLVER_BACKWARD_EULER_ONE_STEP_CHECKED: 1 when the call was redone with backward_euler_adaptive (check
+  // refused it or the one step failed); check_fallbacks_failed: 1 when the cause was a
+  // failure of the one step.  The other counters of such a call are those of the redo
+  // alone; the discarded one step is not counted.
+  int check_fallbacks;
+  int check_fallbacks_failed;
 } ArcheChemFullRates;
 
 // ── Struct initialisers ─────────────────────────────────────────────────────
@@ -265,22 +417,52 @@ void arche_model_cell_get_scalars(const ArcheModelCell* cell, double* nH,
 // Reset only integration history; visible state is unchanged. No-op on NULL.
 void arche_model_cell_reset(ArcheModelCell* cell);
 
+// 1 if cell was created from a runtime of the same model as model, 0 otherwise
+// (also for a NULL pointer); arche_api.h, model_cell_matches.
+int arche_model_cell_matches(const ArcheModelRuntime* model,
+                             const ArcheModelCell* cell);
+
 // Read-only thermodynamic maps over the current composition. mu is in proton-
 // mass units, gamma is dimensionless, T_K is [K], and e_cgs is [erg g^-1].
 // Each query returns a quiet NaN when cell is NULL. T_from_e also propagates a
-// NaN e_cgs input. gamma_from_y returns quiet NaN unless T_K is positive and
-// finite. e(T) is monotone over the search bracket, so T_from_e returns the
-// unique root; see arche_api.h for the bracket and its measured accuracy.
+// NaN e_cgs input. gamma_from_y and e_from_T return quiet NaN unless T_K is
+// positive and finite. e_from_T is the specific internal energy of the kernel's
+// energy equation, the integral of the heat capacity of gamma from T = 0; it is
+// not k_B T / ((gamma - 1) mu m_p) (see arche_api.h, model_e_from_T). e(T) is
+// monotone over the search bracket, so T_from_e returns the unique root of
+// e_from_T(T) = e_cgs; see arche_api.h for the bracket and its measured accuracy.
 double arche_model_mu_from_y(const ArcheModelCell* cell);
 double arche_model_gamma_from_y(const ArcheModelCell* cell, double T_K);
 double arche_model_T_from_e(const ArcheModelCell* cell, double e_cgs);
+double arche_model_e_from_T(const ArcheModelCell* cell, double T_K);
 
-// Ohmic and ambipolar magnetic diffusivities [cm^2 s^-1] at T_K [K] and field
-// strength B_G [G] (arche::model_resistivity).  Both fields are quiet NaN when
-// cell is NULL.
+// The same maps for a choice of the mass per H nucleus (ARCHE_MASS_PER_H_*; pass
+// the ArcheChemParams::mass_per_h of the steps).  The four functions above are
+// these with ARCHE_MASS_PER_H_CONSTANT.  arche_model_mass_per_h returns m_H / m_p
+// (rho = n_H m_p arche_model_mass_per_h).  A quiet NaN when cell is NULL or
+// mass_per_h is not an ARCHE_MASS_PER_H_* value (the message is then in
+// arche_last_error), and, for ARCHE_MASS_PER_H_COMPOSITION, when the cell's
+// sum_i A_i y_i is not finite and positive (the cell arche_model_step rejects).
+// A host converts n_H = rho / (m_p arche_model_mass_per_h(cell, mass_per_h)) with
+// the y it passes to the step, before the step.
+double arche_model_mass_per_h(const ArcheModelCell* cell, int mass_per_h);
+double arche_model_mu_from_y_mass_per_h(const ArcheModelCell* cell,
+                                        int mass_per_h);
+double arche_model_gamma_from_y_mass_per_h(const ArcheModelCell* cell,
+                                           double T_K, int mass_per_h);
+double arche_model_T_from_e_mass_per_h(const ArcheModelCell* cell,
+                                       double e_cgs, int mass_per_h);
+double arche_model_e_from_T_mass_per_h(const ArcheModelCell* cell, double T_K,
+                                       int mass_per_h);
+
+// Ohmic, ambipolar and Hall magnetic diffusivities [cm^2 s^-1] at T_K [K] and
+// field strength B_G [G] (arche::model_resistivity).  eta_H is signed.  All
+// fields are quiet NaN when cell is NULL.  eta_H is the last field, so the
+// struct grew from 16 to 24 bytes: rebuild header and library together.
 typedef struct {
   double eta_O;
   double eta_A;
+  double eta_H;
 } ArcheMagneticDiffusivities;
 ArcheMagneticDiffusivities arche_model_resistivity(const ArcheModelCell* cell,
                                                    double T_K, double B_G);
@@ -292,6 +474,109 @@ ArcheMagneticDiffusivities arche_model_resistivity(const ArcheModelCell* cell,
 int arche_model_step(const ArcheModelRuntime* model, ArcheModelCell* cell,
                      double dt, const ArcheChemParams* params,
                      const ArcheChemShielding* shield, ArcheChemFullRates* out);
+
+// Abundances stored in single precision (optional; arche_api.h,
+// model_cell_set_y_float).  The host keeps, next to y and also in float, the
+// element totals of each cell: ARCHE_N_ELEMENT_TOTALS values per H nucleus, in
+// the order H, He, D, Li, C, O, K, Na, Mg, number of grains (0 for an element
+// the model does not carry); arche_model_cell_get_y_float gives them for the
+// initial double y.  arche_model_cell_set_y_float sets the cell's y from
+// n_species floats, moved onto those totals and onto zero net charge;
+// arche_model_cell_get_y_float writes the cell's y rounded to float, the grain
+// species scaled by float(Gr_v) / Gr_v first, and its totals after the step,
+// rounded to float (the elements come back as the same floats; the number of
+// grains falls where grains evaporate).  arche_model_cell_element_totals
+// returns the totals of the cell's double y (a query).  Each returns ARCHE_OK,
+// ARCHE_ERR_NULL for a NULL pointer, or ARCHE_ERR_INVALID_ARGUMENT (set_y_float:
+// a y or total negative or not finite, a positive total of which y holds none,
+// or y and totals that do not describe the same gas; the cell is then
+// unchanged; also for a cell not created from model).
+#define ARCHE_N_ELEMENT_TOTALS 10
+int arche_model_cell_element_totals(const ArcheModelRuntime* model,
+                                    const ArcheModelCell* cell, double* totals);
+int arche_model_cell_set_y_float(const ArcheModelRuntime* model,
+                                 ArcheModelCell* cell, const float* y,
+                                 const float* totals);
+int arche_model_cell_get_y_float(const ArcheModelRuntime* model,
+                                 const ArcheModelCell* cell, float* y,
+                                 float* totals);
+
+// Fluid cells in the host's floating-point type (optional; arche_api.h,
+// HostCell).  ArcheHostCellF / ArcheHostCellD carry the values of one fluid
+// cell in float / double: y (n_species abundances per H nucleus), totals
+// (ARCHE_N_ELEMENT_TOTALS element totals; float only, from
+// arche_model_element_totals_f of the initial y), nH [cm^-3], T_K [K], and mu,
+// gamma written by the step.  arche_model_step_host_f / _d step the registry
+// cell `cell` from them (without resetting it) and write y, mu, gamma (and for
+// float the totals) back after a step that did not fail; the double version is
+// the copy and arche_model_step, bit for bit, the float version sets y through
+// arche_model_cell_set_y_float and reads it back through
+// arche_model_cell_get_y_float, and returns the rates in float
+// (ArcheChemFullRatesF: the members of ArcheChemFullRates, the rates rounded to
+// nearest).  dt is double: a float time step converts exactly.  Each returns
+// ARCHE_OK, ARCHE_ERR_NULL for a NULL pointer (y, and for float totals,
+// included), or ARCHE_ERR_INVALID_ARGUMENT (a cell not created from model, a y
+// negative or not finite, and for float the errors of
+// arche_model_cell_set_y_float; the host cell and cell are then unchanged); the
+// step's own errors are those of arche_model_step.
+typedef struct {
+  float Lambda_net, Lambda_line, Lambda_cnt, Lambda_chem;
+  float Gamma_CR, Gamma_X;
+  float Lambda_H2, Lambda_HD, Lambda_Lya;
+  float Lambda_CO, Lambda_OH, Lambda_H2O;
+  float Lambda_CII, Lambda_CI, Lambda_OI;
+  float Lambda_gr, Lambda_gas;
+  float k_gas, k_gr;
+  float tau_cnt, esc_cnt;
+  float T_gr_K;
+  int solver_failed;
+  int conservation_projected;
+  int failure_reason;
+  int newton_iterations, temperature_iterations;
+  double residual_norm, update_norm, temperature_norm;
+  int attempted_substeps, accepted_substeps, rejected_substeps, newton_total;
+  int last_failure;
+  double completed_time, internal_step, residual_absolute,
+      projection_max_relative;
+  double saha_nonthermal_shift;
+  double input_charge_imbalance;
+  int input_neutralized;
+  int rejections_by_reason[ARCHE_SOLVE_COUNT];
+  int last_failure_run;
+  double last_failure_run_h;
+  int check_fallbacks;
+  int check_fallbacks_failed;
+} ArcheChemFullRatesF;
+typedef struct ArcheHostCellF {
+  float* y;
+  float* totals;
+  float nH;    /* [cm^-3] */
+  float T_K;   /* [K] */
+  float mu;    /* written by the step */
+  float gamma; /* written by the step */
+} ArcheHostCellF;
+typedef struct ArcheHostCellD {
+  double* y;
+  double* totals; /* not used */
+  double nH;      /* [cm^-3] */
+  double T_K;     /* [K] */
+  double mu;      /* written by the step */
+  double gamma;   /* written by the step */
+} ArcheHostCellD;
+int arche_model_element_totals_f(const ArcheModelRuntime* model, const float* y,
+                                 float* totals);
+int arche_model_element_totals_d(const ArcheModelRuntime* model,
+                                 const double* y, double* totals);
+int arche_model_step_host_f(const ArcheModelRuntime* model,
+                            ArcheModelCell* cell, ArcheHostCellF* host,
+                            double dt, const ArcheChemParams* params,
+                            const ArcheChemShielding* shield,
+                            ArcheChemFullRatesF* out);
+int arche_model_step_host_d(const ArcheModelRuntime* model,
+                            ArcheModelCell* cell, ArcheHostCellD* host,
+                            double dt, const ArcheChemParams* params,
+                            const ArcheChemShielding* shield,
+                            ArcheChemFullRates* out);
 
 // Human-readable message for the most recent failure on the calling thread
 // (empty string if none).
