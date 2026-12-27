@@ -1714,6 +1714,13 @@ bool species_at_T(const Context<Model>& c, double T,
 // trial temperature come from `species_at(c, T, y)` (y holds a starting guess on entry and
 // the composition on exit; false = no composition at this T). lw: the Lyman-Werner
 // channels are part of the step's rates (false for the Saha composition).
+//
+// For the Saha composition (lw = false) the same root to the same bracket width is
+// reached with fewer evaluations.  The first bracketing step is |G| of the first point,
+// relative in T (G is the energy residual over e0, so it rises about as fast as ln T or
+// faster, and that step crosses a nearby root), and the bracket is closed by secant steps
+// through the last two points instead of by Illinois false position.  Not for the
+// fallback: across the jumps it lands on, the secant has nothing to gain.
 template <class Model, class SpeciesAt>
 StepResult<Model> bracketed_T_step(
     double nH, const std::array<double, Model::N_sp>& y0, double T0, double h,
@@ -1760,9 +1767,14 @@ StepResult<Model> bracketed_T_step(
   double Tb = Ta, Gb = Ga;
   const double factor = Ga > 0.0 ? 0.8 : 1.25;
   double rel = tol.rtol_T;  // the seeded step
+  // Saha: the first step goes down to below the bracket width, so that a first point at
+  // the root closes the bracket with the second.
+  const bool secant = !lw;
+  if (secant)
+    rel = std::max(0.75 * kRootRelTol, std::min(std::abs(Ga), 0.2));
   bool bracketed = (Ga == 0.0);
   for (int k = 0; k < 60 && !bracketed; ++k) {
-    if (seeded && rel < 0.25) {
+    if ((secant || seeded) && rel < 0.25) {
       Tb = Ga > 0.0 ? Ta / (1.0 + rel) : Ta * (1.0 + rel);
       rel *= 4.0;
     } else {
@@ -1800,13 +1812,34 @@ StepResult<Model> bracketed_T_step(
   const double t_tol = kRootRelTol;
   int side = 0;
   bool closed = (Ga == 0.0 || Gb == 0.0);
+  // Saha: the last two points (p, then q) and the bracket width that the next few
+  // steps must halve.
+  double Tp = Ta, Gp = Ga, Tq = Tb, Gq = Gb;
+  double width = std::abs(Tb - Ta);
+  int slow = 0;
   for (int it = 0; it < 400 && !closed; ++it) {
     if (std::abs(Tb - Ta) <= t_tol * std::max(Ta, Tb)) {
       closed = true;
       break;
     }
+    const double lo = std::min(Ta, Tb), hi = std::max(Ta, Tb);
     double Tc = (Ta * Gb - Tb * Ga) / (Gb - Ga);
-    if (!(Tc > std::min(Ta, Tb) && Tc < std::max(Ta, Tb))) Tc = 0.5 * (Ta + Tb);
+    if (secant) {
+      const double Ts = Tq - Gq * (Tq - Tp) / (Gq - Gp);
+      if (Ts > lo && Ts < hi) Tc = Ts;
+      // At least 0.6 of the closing width inside the bracket: a secant that has
+      // converged onto one end then steps across the root and closes the bracket.
+      const double step = 0.6 * t_tol * hi;
+      Tc = std::min(std::max(Tc, lo + step), hi - step);
+      if (hi - lo <= 0.5 * width) {
+        width = hi - lo;
+        slow = 0;
+      } else if (++slow > 3) {  // no halving in 3 steps: bisect
+        Tc = 0.5 * (lo + hi);
+        slow = 0;
+      }
+    }
+    if (!(Tc > lo && Tc < hi)) Tc = 0.5 * (Ta + Tb);
     std::array<double, N> yc{};
     Eval<Model> ec;
     const double Gc = G(Tc, yc, ec);
@@ -1814,6 +1847,10 @@ StepResult<Model> bracketed_T_step(
       out.reason = SolveFailure::temperature_iterations;
       return out;
     }
+    Tp = Tq;
+    Gp = Gq;
+    Tq = Tc;
+    Gq = Gc;
     if ((Gc > 0.0) == (Gb > 0.0)) {
       Tb = Tc;
       Gb = Gc;

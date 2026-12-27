@@ -168,6 +168,12 @@ concave, and converges linearly; the halving restores fast convergence, of third
 order per three evaluations (Dowell & Jarratt 1971, §2), and the root stays
 bracketed.
 
+In the Saha regime the bracket is closed by secant steps through the last two
+points instead (the false-position point where the secant leaves the bracket).
+A new point is kept at least $`0.6 \times 10^{-14} \max(T_a, T_b)`$ inside the
+bracket, so that a secant that has reached the root crosses it, and the bracket
+is bisected when three steps in succession have not halved its width.
+
 ### 1.1.4 A jump of the right-hand side
 
 Some rate laws change at a fixed temperature $`T_*`$ (fits switched piecewise,
@@ -238,6 +244,7 @@ Table 1.1: constants of the temperature root (`bracketed_T_step`).
 | first trial | $`T_0`$, or an estimate of the end temperature from the last step |
 | search for a bracket from $`T_0`$ | $`T`$ × 0.8 if $`G > 0`$, × 1.25 if $`G < 0`$, at most 60 times |
 | search from an estimate | relative steps $`r_{\mathrm{tol},T}`$, 4 $`r_{\mathrm{tol},T}`$, … below 0.25, then as above |
+| search in the Saha regime, from $`T_0`$ or an estimate | relative steps $`r`$, 4 $`r`$, … below 0.25, then as above; $`r = \lvert G \rvert`$ of the first trial, held within $`7.5 \times 10^{-15}`$ and 0.2 |
 | end of the iteration (`kRootRelTol`) | $`\lvert T_a - T_b \rvert \le 10^{-14} \max(T_a, T_b)`$ |
 | iterations | at most 400; an open bracket refuses the attempt |
 | jump (`kJumpResidual`) | $`\lvert G \rvert > 10^{-10}`$ at both ends, with opposite sign |

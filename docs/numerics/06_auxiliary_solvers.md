@@ -18,7 +18,7 @@ Table 6.1: root finds.
 |---|---|---|---|---|
 | $`T`$ from the internal energy $`e`$ | secant iteration on $`\ln e(e^L) - \ln e`$ in $`L = \ln T`$; bisection where it fails | $`\lvert \delta L \rvert \le 10^{-14}`$ | `thermo/eos.cc` | [§2.2.1](../physics/02_thermodynamics.md) |
 | Saha composition: $`y_\mathrm{e}`$, $`y_\mathrm{H}`$ and, with metals, $`y_\mathrm{C}`$, $`y_\mathrm{O}`$ | Newton iteration in $`\ln y`$ | $`\sum_j \lvert f_j / y_j \rvert \le 10^{-10}`$, or $`\lvert \delta \ln y \rvert \le 10^{-12}`$ | `core/saha_newton.h` | [§8.2.4](../physics/08_saha_equilibrium.md) |
-| $`T`$ of a step, at fixed $`T`$ of the abundances or in the Saha regime | false position, Illinois variant (§1.1.3) | relative width $`10^{-14}`$ | `solve/integrator.h` | [§8.2.3](../physics/08_saha_equilibrium.md) |
+| $`T`$ of a step, at fixed $`T`$ of the abundances or in the Saha regime | false position, Illinois variant; secant within the bracket in the Saha regime (§1.1.3) | relative width $`10^{-14}`$ | `solve/integrator.h` | [§8.2.3](../physics/08_saha_equilibrium.md) |
 | dust temperature with the continuum depth | bracket in steps of 1 %, then false position, Illinois variant | relative width $`10^{-12}`$ | `cooling/grain.h` | [§6.2.4](../physics/06_cooling_heating.md) |
 | escape probabilities of the C II, C I and O I lines | Newton iteration, 1 or 3 unknowns | $`\lvert \delta\beta \rvert \le 10^{-12}`$, or a relative limit that is relaxed with the number of iterations | `cooling/cooling_molecular.h` | [§6.2.3](../physics/06_cooling_heating.md) |
 | level populations of H, $`n`$ = 1–5, with the escape of the lines | fixed-point iteration; each pass solves a linear system (§2.2.3) | relative change $`< 10^{-7}`$ | `kinetics/hydrogen_excitation.h` | [§3.1.2](../physics/03_primordial_network.md) |
@@ -51,7 +51,7 @@ Table 6.3: averages and quadrature.
   step is limited to $`\max \lvert \delta \ln y \rvert \le 2`$ and halved while the
   balances are not finite. The matrix is formed by forward differences with the
   step $`10^{-7}`$ in $`\ln y`$.
-- **False position.** The three searches that use the Illinois variant (Dowell &
+- **False position.** The searches that use the Illinois variant (Dowell &
   Jarratt 1971, §2) keep the root bracketed, so they converge also where the
   derivative jumps. A new point that rounding puts on or outside the bracket is
   replaced by the midpoint.

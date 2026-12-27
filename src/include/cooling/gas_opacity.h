@@ -65,6 +65,7 @@
 #include <cmath>
 
 #include "cooling/gas_opacity_cia.h"
+#include "core/exact_memo.h"
 #include "core/finite.h"
 #include "core/state.h"  // phys::
 
@@ -149,43 +150,49 @@ inline double hm_bf(double lam) {
   return v > 0.0 ? v : 0.0;
 }
 
+// John (1988) eq. 6: Table 3a (red of 0.3645 um) and 3b (blue of it).
+inline constexpr double kHmFfRed[6][6] = {
+    {0, 0, 0, 0, 0, 0},
+    {2483.346, 285.827, -2054.291, 2827.776, -1341.537, 208.952},
+    {-3449.889, -1158.382, 8746.523, -11485.632, 5303.609, -812.939},
+    {2200.040, 2427.719, -13651.105, 16755.524, -7510.494, 1132.738},
+    {-696.271, -1841.400, 8624.970, -10051.530, 4400.067, -655.020},
+    {88.283, 444.517, -1863.864, 2095.288, -901.788, 132.985}};
+inline constexpr double kHmFfBlue[6][6] = {
+    {518.1021, -734.8666, 1021.1775, -479.0721, 93.1373, -6.4285},
+    {473.2636, 1443.4137, -1977.3395, 922.3575, -178.9275, 12.3600},
+    {-482.2089, -737.1616, 1096.8827, -521.1341, 101.7963, -7.0571},
+    {115.5291, 169.6374, -245.6490, 114.2430, -21.9972, 1.5097},
+    {0, 0, 0, 0, 0, 0},
+    {0, 0, 0, 0, 0, 0}};
+
+// The sum of John's eq. 6 over one table at lambda [um].
+inline double hm_ff_sum(const double (&c)[6][6], double lam,
+                        const std::array<double, 6>& th_pow) {
+  const double il = 1.0 / lam;
+  double s = 0.0;
+  for (int n = 0; n < 6; ++n)
+    s += th_pow[n] *
+         (lam * lam * c[n][0] + c[n][1] +
+          il * (c[n][2] + il * (c[n][3] + il * (c[n][4] + il * c[n][5]))));
+  return s;
+}
+
 // H- free-free coefficient [cm^4 dyn^-1] per H atom and unit electron pressure at
 // lambda [um], with th_pow[n] = (5040/T)^((n+2)/2), n = 0..5 (John 1988, eq. 6).
 inline double hm_ff_tab(double lam, const std::array<double, 6>& th_pow) {
-  static constexpr double a[6][6] = {
-      {0, 0, 0, 0, 0, 0},
-      {2483.346, 285.827, -2054.291, 2827.776, -1341.537, 208.952},
-      {-3449.889, -1158.382, 8746.523, -11485.632, 5303.609, -812.939},
-      {2200.040, 2427.719, -13651.105, 16755.524, -7510.494, 1132.738},
-      {-696.271, -1841.400, 8624.970, -10051.530, 4400.067, -655.020},
-      {88.283, 444.517, -1863.864, 2095.288, -901.788, 132.985}};
-  static constexpr double b[6][6] = {
-      {518.1021, -734.8666, 1021.1775, -479.0721, 93.1373, -6.4285},
-      {473.2636, 1443.4137, -1977.3395, 922.3575, -178.9275, 12.3600},
-      {-482.2089, -737.1616, 1096.8827, -521.1341, 101.7963, -7.0571},
-      {115.5291, 169.6374, -245.6490, 114.2430, -21.9972, 1.5097},
-      {0, 0, 0, 0, 0, 0},
-      {0, 0, 0, 0, 0, 0}};
-  const double il = 1.0 / lam;
-  auto sum = [&](const double (&c)[6][6]) {
-    double s = 0.0;
-    for (int n = 0; n < 6; ++n)
-      s += th_pow[n] *
-           (lam * lam * c[n][0] + c[n][1] +
-            il * (c[n][2] + il * (c[n][3] + il * (c[n][4] + il * c[n][5]))));
-    return s;
-  };
   // The two tables meet at 0.3645 um with a step (up to ~6 %); they are blended
   // linearly over 0.3445-0.3845 um so that the coefficient is continuous in lambda
   // (an ARCHE choice).
   double s;
   if (lam >= 0.3845)
-    s = sum(a);
+    s = hm_ff_sum(kHmFfRed, lam, th_pow);
   else if (lam <= 0.3445)
-    s = sum(b);
+    s = hm_ff_sum(kHmFfBlue, lam, th_pow);
   else {
     const double w = (lam - 0.3445) / 0.04;
-    s = w * sum(a) + (1.0 - w) * sum(b);
+    s = w * hm_ff_sum(kHmFfRed, lam, th_pow) +
+        (1.0 - w) * hm_ff_sum(kHmFfBlue, lam, th_pow);
   }
   return s > 0.0 ? 1.0e-29 * s : 0.0;
 }
@@ -228,6 +235,126 @@ template <int NT>
 double cia_at(const CiaLinear<NT>& t, int j, double wt, int k, double wn) {
   return (1.0 - wt) * ((1.0 - wn) * t.a[j][k] + wn * t.a[j][k + 1]) +
          wt * ((1.0 - wn) * t.a[j + 1][k] + wn * t.a[j + 1][k + 1]);
+}
+
+// The factors of the 64 nodes of gas_mean_opacity that depend on T alone, as
+// kNodeFactors arrays of kNodes values each (offsets below): s_hmbf = hm_bf x stim,
+// the H- ff coefficient, nu^-3, the share of the node cell above the H bf edge, the two
+// CIA coefficients and their low-frequency factor (all 0 above the CIA data), and
+// lambda^-4 with the H and H2 Rayleigh polynomials.
+enum NodeFactor : int {
+  kSHmbf, kSff, kInu3, kCov, kLowFreq, kCiaHH, kCiaHe, kIl4, kScaH, kScaH2,
+  kNodeFactors
+};
+using NodeFactorArray = std::array<double, kNodeFactors * kNodes>;
+
+inline void eval_node_factors(double T, NodeFactorArray& f) {
+  namespace c = gas_opacity_cia;
+  const auto& N = nodes();
+  const double kT = phys::k_B * T;
+  const double lgT = std::log10(T);
+  // John's (1988) free-free fit holds for theta = 5040 K / T in 0.5-3.6; above 10080 K
+  // (theta < 0.5, where its polynomial turns negative in places) theta is held at 0.5,
+  // continuous in T (an ARCHE choice; H free-free dominates there).
+  const double th = std::fmax(5040.0 / T, 0.5);
+  std::array<double, 6> th_pow{};
+  {
+    const double sq = std::sqrt(th);
+    double p = th;  // n = 0: th^(2/2)
+    for (int n = 0; n < 6; ++n) {
+      th_pow[n] = p;
+      p *= sq;
+    }
+  }
+  constexpr double kLamCut = 0.1823;  // [um]
+  const double ff_cut = hm_ff_tab(kLamCut, th_pow);
+  constexpr double kChiH = 13.598434 * phys::eV_to_erg;  // [erg]
+  // The share of the node cell [ln x_k - du/2, ln x_k + du/2] above the H bf edge
+  // ln x_0 (Rosseland sum).
+  const double ln_x0H = std::log(kChiH / kT);
+  const double du = N.lnx[1] - N.lnx[0];
+  std::array<double, kNodes> lam{};  // [um]
+  double* const s_hmbf = &f[kSHmbf * kNodes];
+  double* const inu3 = &f[kInu3 * kNodes];
+  double* const cov = &f[kCov * kNodes];
+  double* const il4 = &f[kIl4 * kNodes];
+  double* const sca_H = &f[kScaH * kNodes];
+  double* const sca_H2 = &f[kScaH2 * kNodes];
+  const double* const x_node = N.x.data();
+  const double* const lnx = N.lnx.data();
+  for (int k = 0; k < kNodes; ++k) {
+    const double x = x_node[k];
+    const double nu = x * kT / phys::h_P;  // [Hz]
+    lam[k] = 1.0e4 * phys::c_light / nu;
+    const double lamA = 1.0e4 * lam[k];  // [Angstrom]
+    inu3[k] = 1.0 / (nu * nu * nu);
+    // fmin(1, fmax(0, c)) and fmax(lamA, 1300) as selections, which vectorise.
+    const double cv = (lnx[k] - ln_x0H) / du + 0.5;
+    cov[k] = cv > 0.0 ? (cv < 1.0 ? cv : 1.0) : 0.0;
+    const double la = lamA > 1300.0 ? lamA : 1300.0;
+    const double il2 = 1.0 / (la * la);
+    il4[k] = il2 * il2;
+    sca_H[k] = 5.799e-13 + il2 * (1.422e-6 + il2 * 2.784);
+    sca_H2[k] = 8.14e-13 + il2 * (1.28e-6 + il2 * 1.61);
+  }
+  for (int k = 0; k < kNodes; ++k) s_hmbf[k] = hm_bf(lam[k]) * N.stim[k];
+  // hm_ff_tab at the nodes.  lambda falls with k, so the nodes of each branch are
+  // contiguous: the red table, the blend, the blue table, the lambda^3 continuation.
+  double* const sff = &f[kSff * kNodes];
+  int k_red = 0;
+  while (k_red < kNodes && lam[k_red] >= 0.3845) ++k_red;
+  int k_blend = k_red;
+  while (k_blend < kNodes && lam[k_blend] > 0.3445) ++k_blend;
+  int k_cut = k_blend;
+  while (k_cut < kNodes && lam[k_cut] >= kLamCut) ++k_cut;
+  for (int k = 0; k < k_red; ++k) sff[k] = hm_ff_sum(kHmFfRed, lam[k], th_pow);
+  for (int k = k_red; k < k_blend; ++k) sff[k] = hm_ff_tab(lam[k], th_pow);
+  for (int k = k_blend; k < k_cut; ++k) sff[k] = hm_ff_sum(kHmFfBlue, lam[k], th_pow);
+  for (int k = 0; k < k_red; ++k) sff[k] = sff[k] > 0.0 ? 1.0e-29 * sff[k] : 0.0;
+  for (int k = k_blend; k < k_cut; ++k) sff[k] = sff[k] > 0.0 ? 1.0e-29 * sff[k] : 0.0;
+  for (int k = k_cut; k < kNodes; ++k)
+    sff[k] = ff_cut * (lam[k] / kLamCut) * (lam[k] / kLamCut) * (lam[k] / kLamCut);
+  // CIA: rows in log10 T for both tables, ln nu~ = ln x + ln(T / (hc/k)).
+  const auto& cia_hh = cia_linear<0>(c::kH2H2Table);
+  const auto& cia_he = cia_linear<1>(c::kH2HeTable);
+  int j_hh = 0, j_he = 0;
+  double wt_hh = 0.0, wt_he = 0.0;
+  cia_row<c::kH2H2NT>(lgT, c::kH2H2LogTMax, j_hh, wt_hh);
+  cia_row<c::kH2HeNT>(lgT, c::kH2HeLogTMax, j_he, wt_he);
+  const double ln_shift = std::log(T / kHcK);
+  const double ln_max = c::kLnNu0 + c::kDLnNu * (c::kNNu - 1);
+  double* const low = &f[kLowFreq * kNodes];
+  double* const hh = &f[kCiaHH * kNodes];
+  double* const he = &f[kCiaHe * kNodes];
+  for (int k = 0; k < kNodes; ++k) {
+    double ln = N.lnx[k] + ln_shift;  // ln(nu~ / cm^-1)
+    if (ln <= ln_max) {
+      double lowfreq = 1.0;  // alpha ~ nu~^2 below the first column
+      if (ln < c::kLnNu0) {
+        lowfreq = std::exp(2.0 * (ln - c::kLnNu0));
+        ln = c::kLnNu0;
+      }
+      const double fn = (ln - c::kLnNu0) / c::kDLnNu;
+      int kn = static_cast<int>(fn);
+      if (kn > c::kNNu - 2) kn = c::kNNu - 2;
+      const double wn = fn - kn;
+      low[k] = lowfreq;
+      hh[k] = cia_at(cia_hh, j_hh, wt_hh, kn, wn);
+      he[k] = cia_at(cia_he, j_he, wt_he, kn, wn);
+    } else {
+      low[k] = hh[k] = he[k] = 0.0;
+    }
+  }
+}
+
+// eval_node_factors at T, kept per thread for the last temperatures (the Newton
+// matrix's species columns and the output opacity repeat them).
+inline const NodeFactorArray& node_factors(double T) {
+  thread_local ExactMemo<1, kNodeFactors * kNodes, 4> memo;
+  bool hit = false;
+  NodeFactorArray& f = memo.slot({T}, hit);
+  if (!hit) eval_node_factors(T, f);
+  return f;
 }
 
 }  // namespace gas_opacity_detail
@@ -274,7 +401,6 @@ inline auto gas_mean_opacity(double T, double rho, double n_H, double n_Hp,
                                        double n_e, double n_Hm, double n_H2,
                                        double n_He) {
   namespace d = gas_opacity_detail;
-  namespace c = gas_opacity_cia;
   const auto& N = d::nodes();
   n_H = std::fmax(n_H, 0.0);
   n_Hp = std::fmax(n_Hp, 0.0);
@@ -283,96 +409,65 @@ inline auto gas_mean_opacity(double T, double rho, double n_H, double n_Hp,
   n_H2 = std::fmax(n_H2, 0.0);
   n_He = std::fmax(n_He, 0.0);
   const double kT = phys::k_B * T;
-  const double lgT = std::log10(T);
-  // John's (1988) free-free fit holds for theta = 5040 K / T in 0.5-3.6; above 10080 K
-  // (theta < 0.5, where its polynomial turns negative in places) theta is held at 0.5,
-  // continuous in T (an ARCHE choice; H free-free dominates there).
-  const double th = std::fmax(5040.0 / T, 0.5);
-  std::array<double, 6> th_pow{};
-  {
-    const double sq = std::sqrt(th);
-    double p = th;  // n = 0: th^(2/2)
-    for (int n = 0; n < 6; ++n) {
-      th_pow[n] = p;
-      p *= sq;
-    }
-  }
-  constexpr double kLamCut = 0.1823;  // [um]
-  const double ff_cut = d::hm_ff_tab(kLamCut, th_pow);
+  const auto& f = d::node_factors(T);
+  const double* const s_hmbf = &f[d::kSHmbf * d::kNodes];
+  const double* const sff = &f[d::kSff * d::kNodes];
+  const double* const inu3 = &f[d::kInu3 * d::kNodes];
+  const double* const cov = &f[d::kCov * d::kNodes];
+  const double* const low = &f[d::kLowFreq * d::kNodes];
+  const double* const hh = &f[d::kCiaHH * d::kNodes];
+  const double* const he = &f[d::kCiaHe * d::kNodes];
+  const double* const il4 = &f[d::kIl4 * d::kNodes];
+  const double* const sca_H = &f[d::kScaH * d::kNodes];
+  const double* const sca_H2 = &f[d::kScaH2 * d::kNodes];
   const double Pe_nH = n_e * kT * n_H;  // electron pressure x n(H)
   const double ff_H = 3.692e8 / std::sqrt(T) * n_e * n_Hp;
-  constexpr double kChiH = 13.598434 * phys::eV_to_erg;  // [erg]
-  constexpr double kSigmaT = 6.6524587e-25;               // [cm^2]
+  constexpr double kSigmaT = 6.6524587e-25;  // [cm^2]
   const double inv_rho = 1.0 / rho;
-  // CIA: rows in log10 T for both tables, ln nu~ = ln x + ln(T / (hc/k)).
-  const auto& cia_hh = d::cia_linear<0>(c::kH2H2Table);
-  const auto& cia_he = d::cia_linear<1>(c::kH2HeTable);
-  int j_hh = 0, j_he = 0;
-  double wt_hh = 0.0, wt_he = 0.0;
-  d::cia_row<c::kH2H2NT>(lgT, c::kH2H2LogTMax, j_hh, wt_hh);
-  d::cia_row<c::kH2HeNT>(lgT, c::kH2HeLogTMax, j_he, wt_he);
-  const double ln_shift = std::log(T / d::kHcK);
-  const double ln_max = c::kLnNu0 + c::kDLnNu * (c::kNNu - 1);
-  // The share of the node cell [ln x_k - du/2, ln x_k + du/2] above the H bf edge
-  // ln x_0 (Rosseland sum).
-  const double ln_x0H = std::log(kChiH / kT);
-  const double du = N.lnx[1] - N.lnx[0];
+  // H bf: in the Rosseland sum only, on the share cov of the node cell above the edge
+  // (1/kappa averaged over the cell, so that the edge moves through the nodes
+  // continuously in T); its Planck mean is gas_planck_means's closed form.
+  std::array<double, d::kNodes> tot{}, ab_Hbf{};
+  for (int k = 0; k < d::kNodes; ++k) {
+    // In this order the compiler fuses the same product as in node order (an ulp of kR
+    // otherwise).
+    double ab = Pe_nH * sff[k];
+    ab += n_Hm * s_hmbf[k];
+    ab += ff_H * N.stim[k] * inu3[k];
+    ab += low[k] * n_H2 * (n_H2 * hh[k] + n_He * he[k]);
+    const double sca_mol = n_H * il4[k] * sca_H[k] + n_H2 * il4[k] * sca_H2[k];
+#ifdef __FP_FAST_FMA
+    // The vectoriser takes the invariant n_e sigma_T out of the loop, which would drop
+    // the fused multiply-add of the scalar expression and move kR by an ulp.
+    const double sca = std::fma(n_e, kSigmaT, sca_mol);
+#else
+    const double sca = sca_mol + n_e * kSigmaT;
+#endif
+    tot[k] = ab + sca;
+    ab_Hbf[k] = cov[k] > 0.0 ? n_H * 2.815e29 * inu3[k] * N.stim[k] : 0.0;
+  }
   double sR = 0.0;
   bool opaque_all = true;
   GasExtinctionSpectrum spectrum;
-  for (int k = 0; k < d::kNodes; ++k) {
-    const double x = N.x[k];
-    const double nu = x * kT / phys::h_P;      // [Hz]
-    const double lam = 1.0e4 * phys::c_light / nu;  // [um]
-    const double lamA = 1.0e4 * lam;           // [Angstrom]
-    const double inu3 = 1.0 / (nu * nu * nu);
-    const double s_hmbf = d::hm_bf(lam) * N.stim[k];
-    double ab = n_Hm * s_hmbf;
-    const double sff =
-        lam >= kLamCut ? d::hm_ff_tab(lam, th_pow)
-                       : ff_cut * (lam / kLamCut) * (lam / kLamCut) * (lam / kLamCut);
-    ab += Pe_nH * sff;
-    ab += ff_H * N.stim[k] * inu3;
-    // H bf: in the Rosseland sum only, on the share cov of the node cell above the edge
-    // (1/kappa averaged over the cell, so that the edge moves through the nodes
-    // continuously in T); its Planck mean is gas_planck_means's closed form.
-    const double cov = std::fmin(1.0, std::fmax(0.0, (N.lnx[k] - ln_x0H) / du + 0.5));
-    const double ab_Hbf = cov > 0.0 ? n_H * 2.815e29 * inu3 * N.stim[k] : 0.0;
-    if (n_H2 > 0.0) {
-      double ln = N.lnx[k] + ln_shift;  // ln(nu~ / cm^-1)
-      if (ln <= ln_max) {
-        double lowfreq = 1.0;  // alpha ~ nu~^2 below the first column
-        if (ln < c::kLnNu0) {
-          lowfreq = std::exp(2.0 * (ln - c::kLnNu0));
-          ln = c::kLnNu0;
-        }
-        const double fn = (ln - c::kLnNu0) / c::kDLnNu;
-        int kn = static_cast<int>(fn);
-        if (kn > c::kNNu - 2) kn = c::kNNu - 2;
-        const double wn = fn - kn;
-        ab += lowfreq * n_H2 *
-              (n_H2 * d::cia_at(cia_hh, j_hh, wt_hh, kn, wn) +
-               n_He * d::cia_at(cia_he, j_he, wt_he, kn, wn));
+  if constexpr (KeepSpectrum) {
+    for (int k = 0; k < d::kNodes; ++k)
+      spectrum.nodes[k] = {tot[k], tot[k] + ab_Hbf[k], cov[k]};
+  } else {
+    // The terms of the two parts of each node cell (vectorised), summed in node order.
+    std::array<double, d::kNodes> below{}, above{};
+    for (int k = 0; k < d::kNodes; ++k) {
+      below[k] = N.wR[k] * (1.0 - cov[k]) / (tot[k] > 0.0 ? tot[k] : 1.0);
+      above[k] = N.wR[k] * cov[k] / (cov[k] > 0.0 ? tot[k] + ab_Hbf[k] : 1.0);
+    }
+    for (int k = 0; k < d::kNodes; ++k) {
+      if (cov[k] < 1.0) {
+        if (tot[k] > 0.0)
+          sR += below[k];
+        else
+          opaque_all = false;
       }
+      if (cov[k] > 0.0) sR += above[k];
     }
-    const double la = std::fmax(lamA, 1300.0);
-    const double il2 = 1.0 / (la * la);
-    const double il4 = il2 * il2;
-    const double sca = n_H * il4 * (5.799e-13 + il2 * (1.422e-6 + il2 * 2.784)) +
-                       n_H2 * il4 * (8.14e-13 + il2 * (1.28e-6 + il2 * 1.61)) +
-                       n_e * kSigmaT;
-    const double tot = ab + sca;
-    if constexpr (KeepSpectrum) {
-      spectrum.nodes[k] = {tot, tot + ab_Hbf, cov};
-      continue;
-    }
-    if (cov < 1.0) {
-      if (tot > 0.0)
-        sR += N.wR[k] * (1.0 - cov) / tot;
-      else
-        opaque_all = false;
-    }
-    if (cov > 0.0) sR += N.wR[k] * cov / (tot + ab_Hbf);
   }
   if constexpr (KeepSpectrum) {
     return spectrum;
@@ -630,7 +725,7 @@ inline std::array<double, kNFn> outside_functions(double T) {
 // f for the Planck functions and the larger of the two node values for the Rosseland
 // ones, which then bound a term that rises or falls monotonically through the cell from
 // above (kappa_A must not fall below kappa_R). Outside the table, outside_functions.
-inline std::array<double, kNFn> functions_of_T(double T, int j0 = 0, int j1 = kNFn) {
+inline std::array<double, kNFn> eval_functions_of_T(double T, int j0, int j1) {
   const double lgT = std::log10(T);
   if (!(lgT >= kTabLgT0 && lgT < kTabLgT1)) return outside_functions(T);
   const auto& t = fn_table();
@@ -648,6 +743,37 @@ inline std::array<double, kNFn> functions_of_T(double T, int j0 = 0, int j1 = kN
       f[j] = std::exp(a + w * (b - a));
   }
   return f;
+}
+
+// eval_functions_of_T, kept per thread for the last temperatures and ranges.
+inline std::array<double, kNFn> functions_of_T(double T, int j0 = 0, int j1 = kNFn) {
+  thread_local ExactMemo<3, kNFn, 8> memo;
+  bool hit = false;
+  auto& f = memo.slot({T, static_cast<double>(j0), static_cast<double>(j1)}, hit);
+  if (!hit) f = eval_functions_of_T(T, j0, j1);
+  return f;
+}
+
+// The factors of the closed-form H bound-free Planck terms that depend on T alone: the
+// Planck absorption a0, e^-x0 and lam_th^3 (see gas_planck_means).
+struct GroundHFactors {
+  double x0, a0, exp_x0, lam_th3;
+};
+inline GroundHFactors ground_H_factors(double T) {
+  thread_local ExactMemo<1, 4, 4> memo;
+  bool hit = false;
+  auto& v = memo.slot({T}, hit);
+  if (!hit) {
+    const double kT = phys::k_B * T;
+    constexpr double kChiH = 13.598434 * phys::eV_to_erg;
+    const double x0 = kChiH / kT;
+    const double nu0 = kChiH / phys::h_P;
+    const double sig0 = 2.815e29 / (nu0 * nu0 * nu0);
+    constexpr double kPi4Over15 = 6.493939402266829;
+    v = {x0, sig0 * x0 * x0 * x0 / kPi4Over15, std::exp(-x0),
+         std::pow(phys::h_P * phys::h_P / (2.0 * phys::pi * phys::m_e * kT), 1.5)};
+  }
+  return {v[0], v[1], v[2], v[3]};
 }
 
 }  // namespace gas_opacity_detail
@@ -677,18 +803,10 @@ inline GasPlanckMeans gas_planck_means(double T, double rho, double n_H, double 
   // K_H times the same with K_H e^-x_0 = lam_th^3 (m_H / m_p)^3/2 (z_H / (z_H+ z_e) =
   // 1), free of the large exponentials.
   if (include_ground_H) {
-    const double kT = phys::k_B * T;
-    constexpr double kChiH = 13.598434 * phys::eV_to_erg;
-    const double x0 = kChiH / kT;
-    const double nu0 = kChiH / phys::h_P;
-    const double sig0 = 2.815e29 / (nu0 * nu0 * nu0);
-    constexpr double kPi4Over15 = 6.493939402266829;
-    const double a0 = sig0 * x0 * x0 * x0 / kPi4Over15;
-    const double lam_th3 =
-        std::pow(phys::h_P * phys::h_P / (2.0 * phys::pi * phys::m_e * kT), 1.5);
+    const d::GroundHFactors g = d::ground_H_factors(T);
     constexpr double kMH = phys::m_p + phys::m_e;
-    if (x0 < 700.0) sP += n_H * a0 * std::exp(-x0);
-    sP_em += n_Hp * n_e * a0 * lam_th3 * std::pow(kMH / phys::m_p, 1.5);
+    if (g.x0 < 700.0) sP += n_H * g.a0 * g.exp_x0;
+    sP_em += n_Hp * n_e * g.a0 * g.lam_th3 * std::pow(kMH / phys::m_p, 1.5);
   }
   GasPlanckMeans r;
   r.kP = sP / rho;

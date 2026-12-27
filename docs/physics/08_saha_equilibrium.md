@@ -198,7 +198,8 @@ step's release from the grains (Chapter 6). The X-ray heating
 $`\Gamma_\mathrm{X}`$ enters after the step, with the X-ray ionization
 (Chapter 7). The compression work is
 applied by the caller (Chapter 1). The root is bracketed and then refined by
-the Illinois false-position method to a relative width of $`10^{-14}`$ in $`T`$.
+secant steps within the bracket to a relative width of $`10^{-14}`$ in $`T`$
+([numerics](../numerics/01_implicit_step.md), §1.1.3).
 The step size follows the same step-doubling error control as the kinetic
 steps ([numerics](../numerics/README.md), Chapters 1 and 3).
 

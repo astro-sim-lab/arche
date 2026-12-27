@@ -834,6 +834,24 @@ The entries below give the size of each change alone, so they do not add up to t
   there the gas continuum from the abundances rounds differently (T by ≤ 6 × 10⁻⁸ dex).
 - Library: no interface change.
 
+#### Temperature root in the Saha regime
+
+- The root of the energy equation above the Saha threshold is bracketed from a first step
+  of the size of its residual and closed by secant steps, with about 30 % fewer
+  evaluations. The bracket width (1e-14) does not change. In one-zone collapses to
+  1e23 cm⁻³ the change is confined to n_H above 1e18 cm⁻³ and is at most 3e-10 in T
+  and 1e-8 (relative) in the abundances.
+
+#### Cost of the gas continuum opacity
+
+- The factors of the 64 frequency nodes that depend on the temperature alone, and the
+  tabulated functions of the temperature, are kept per thread for the last temperatures,
+  and the sums over the nodes are vectorised. The opacities do not change. With fused
+  multiply-add (e.g. `-march=native`) the compiler contracts other expressions
+  differently, and one-zone collapses differ by rounding: by up to ~1e-5 in T in the full
+  metal network (Z = 10⁻⁵ Z☉, n_H ~ 5 × 10¹⁰ cm⁻³, g++ 11.4) and ≲ 1e-7 in the others.
+  On builds without fused multiply-add the outputs are bit-identical.
+
 #### Chemistry integrator options
 
 - New `ChemParams::solver` (`ChemSolver`) chooses the time integrator of
