@@ -115,14 +115,17 @@ f_\mathrm{sh,H_2} = \frac{0.965}{(1 + x/b_5)^{\alpha(n_\mathrm{H},T)}}
 ```
 
 ```math
-\alpha = A_1(T)\, 10^{-0.2856 \log_{10} n_\mathrm{H}} + A_2(T),
+\alpha = A_1(T)\, \exp\!\left(-0.2856 \log_{10} n_\mathrm{H}\right) + A_2(T),
 \qquad A_1 = 0.8711\log_{10}T - 1.928,
 \qquad A_2 = -0.9639\log_{10}T + 3.892,
 ```
 
 with $`n_\mathrm{H}`$ in cm⁻³, $`T`$ in K and
 $`b_5 = (2k_\mathrm{B}T/m_\mathrm{H_2})^{1/2}/(10^5\ \mathrm{cm\ s^{-1}})`$,
-written with $`m_\mathrm{H_2} = 2m_\mathrm{p}`$. It has the form of Draine &
+written with $`m_\mathrm{H_2} = 2m_\mathrm{p}`$. WG19 write
+`dexp` in eq. 8 without defining it; read as the natural exponential it
+reproduces the fit drawn in their Fig. 2 to a few per cent, read as a power of
+ten it does not. The factor has the form of Draine &
 Bertoldi (1996, hereafter DB96, eq. 37; WG19, eq. 6) with α in place of 2, and
 follows the populations of the excited levels through its dependence on
 $`n_\mathrm{H}`$ and $`T`$. WG19 (§3) fitted it for $`T \le 8000`$ K and
@@ -384,17 +387,28 @@ $`y_\mathrm{He} = 0.0833`$, so He absorbs about two thirds of the photons in ato
   channels add no heating and do not enter $`\Lambda_\mathrm{chem}`$
   (Chapter 6, §6.1.8).
 - $`b_5`$ follows $`T`$, while α uses $`\min(T, 8000\ \mathrm{K})`$. For
-  $`163\ \mathrm{K} \le T`$ ($`A_1 \ge 0`$) this gives α ≥ 0.1298, the value of
+  $`T \gtrsim 163`$ K ($`A_1 \ge 0`$) this gives α ≥ 0.1298, the value of
   $`A_2`$ at 8000 K, so $`f_\mathrm{sh,H_2} \le 1`$. The linear extrapolation of
   α in $`\log_{10}T`$ would turn negative at high density above
-  $`1.09\times10^4`$ K. Below 163 K α is negative at low density, e.g. −0.97 at
-  50 K and $`n_\mathrm{H} = 10^{-3}`$ cm⁻³, where $`f_\mathrm{sh,H_2} > 1`$;
-  the default collapse starts at $`n_\mathrm{H} = 0.1`$ cm⁻³, where α = 1.39 at
-  50 K.
+  $`1.09\times10^4`$ K. Below 163 K $`A_1 < 0`$ and α
+  falls towards low density: 1.20 at 50 K and $`n_\mathrm{H} = 10^{-3}`$ cm⁻³,
+  and 1.66 at 50 K and $`n_\mathrm{H} = 0.1`$ cm⁻³, where the default collapse
+  starts. In colder and more diffuse gas α turns negative (at 50 K below
+  $`n_\mathrm{H} = 2.2\times10^{-6}`$ cm⁻³), and $`f_\mathrm{sh,H_2}`$ can exceed 1;
+  a host code that passes such gas uses the fit outside its range.
 - The WG19 fit is used at every density up to the end of a collapse
   (`*_XNH_STOP`, default $`10^{21}`$ cm⁻³), and the WG11 fit for HD at every density and
   temperature, beyond the (v, J) = (0, 0) populations and the 200 K at which
   it was fitted (§7.1.1).
+- Above the $`n_\mathrm{H} \sim 10^7`$ cm⁻³ up to which WG19 find their fit good, the
+  density dependence of α is an extrapolation. The factor
+  $`\exp(-0.2856 \log_{10} n_\mathrm{H})`$ is still 0.14 at 10⁷ cm⁻³ and keeps
+  falling, so at fixed $`T`$ and $`N_\mathrm{H_2}`$ $`f_\mathrm{sh,H_2}`$ keeps
+  rising: from 10⁷ to 10¹¹ cm⁻³ by a factor of 2.2 at 3000 K and
+  $`N_\mathrm{H_2} = 10^{19}`$ cm⁻², and of 7.4 at 8000 K and 10²² cm⁻² (columns
+  beyond the fitted 10¹⁷ cm⁻² too). Level populations in LTE depend on $`T`$ alone
+  (WG19, §2.3), and $`f_\mathrm{sh,H_2}`$ would then not depend on
+  $`n_\mathrm{H}`$; a host code that irradiates such dense gas should allow for this.
 - The cross-shielding factors are `lw_shield_by_HI` and `lw_shield_by_H2`
   (`solve/integrator.h`); they act wherever $`k_\mathrm{H_2}`$ and
   $`k_\mathrm{HD}`$ do (network steps and the split after a Saha step). The
