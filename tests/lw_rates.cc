@@ -6,8 +6,7 @@
 // (arche::integ::lw_rates, solve/integrator.h) and the H- photodetachment factor of the
 // spectral shape (kinetics/lw_spectrum.h).
 //
-//   [a] H2: bit-identical to the expression before the HD and H- changes
-//       (WG19 eqs. 7-8, 1.38e-12 J_LW21).
+//   [a] H2: bit-identical to WG19 eqs. 7-8 written out here, times 1.38e-12 J_LW21.
 //   [b] HD: 1.5e-12 J_LW21 f_sh with f_sh of Wolcott-Green & Haiman (2011)
 //       eq. 8, against literals evaluated independently at 40 digits (mpmath);
 //       relative tolerance 1e-13 (a few ulp of pow/exp).
@@ -40,6 +39,12 @@
 //       with none (and, with N_HD = 0, where k_HD sets y(HD), more than twice), a cast value throws std::invalid_argument, and with J_LW21 = 0
 //       the two choices give the same end state bit for bit. Reads
 //       data/primordial.h5 (PRIM_CHEM_TABLE).
+//   [j] H2 self-shielding against the fit drawn in WG19 Fig. 2 (dash-dotted): relative
+//       tolerance 10%. The points at 1000 and 3000 K are read off the arXiv version
+//       (1810.10010) at 600 dpi, and the reading agrees with the drawn WG11 fit to 7%; the
+//       point at 6000 K is from the curve coordinates in the figure's EPS source, with the
+//       axes calibrated on the drawn WG11 fit. It fixes the meaning of dexp in eq. 8: with a
+//       power of ten f_sh is 1.3 to 3.1 times the drawn one at these points.
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -70,14 +75,14 @@ bool rel_close(double a, double b, double tol) {
   return std::abs(a - b) <= tol * std::abs(b);
 }
 
-// The H2 coefficient as written before the HD/H- change.
+// The H2 coefficient, WG19 eqs. 7-8.
 double k_H2_reference(double nH, double T_K, const arche::ChemShielding& s) {
   const double b5_H2 = std::sqrt(arche::phys::k_B * T_K / arche::phys::m_p) / 1.0e5;
   const double log10_nH = std::log10(nH > 0.0 ? nH : 1.0);
   const double log10_TK = std::log10(T_K > 0.0 ? std::min(T_K, 8000.0) : 1.0);
   const double A1_H2 = 0.8711 * log10_TK - 1.928;
   const double A2_H2 = -0.9639 * log10_TK + 3.892;
-  const double alpha_H2 = A1_H2 * std::pow(10.0, -0.2856 * log10_nH) + A2_H2;
+  const double alpha_H2 = A1_H2 * std::exp(-0.2856 * log10_nH) + A2_H2;
   const double x_H2 = s.Nc_H2 / 5.0e14;
   const double fsh_H2 =
       0.965 / std::pow(1.0 + x_H2 / b5_H2, alpha_H2) +
@@ -110,6 +115,24 @@ int main() {
         check(k.H2 == k_H2_reference(nH, T, s), "[a] k_H2 bit-identical");
         check(k.Hm == 1.1e-10 * J, "[c] k_H- bit-identical at the default");
       }
+
+  // [j] H2 against the fit drawn in WG19 Fig. 2.
+  struct H2Point {
+    double nH, T, N, fsh;
+  };
+  const H2Point h2_fig2[] = {
+      {1.0e3, 3.0e3, 1.0e17, 0.02435}, {1.0e5, 3.0e3, 1.0e17, 0.05003},
+      {1.0e1, 3.0e3, 1.0e17, 0.008277}, {1.0e3, 1.0e3, 1.0e17, 0.006338},
+      {1.0e5, 1.0e3, 1.0e16, 0.09521}, {1.0e7, 3.0e3, 1.0e17, 0.0746},
+      {1.0e3, 6.0e3, 3.1623e16, 0.1460},
+  };
+  for (const auto& p : h2_fig2) {
+    arche::ChemShielding s;
+    s.J_LW21 = J;
+    s.Nc_H2 = p.N;
+    const arche::integ::LwRates k = arche::integ::lw_rates(p.nH, p.T, s, arche::LwCrossShield::none);
+    check(rel_close(k.H2, 1.38e-12 * J * p.fsh, 0.10), "[j] f_sh of H2 = WG19 Fig. 2");
+  }
 
   // [b] HD against 40-digit literals of WG11 eq. 8 (b5 with m_HD = 3 m_p and the
   // code's k_B, m_p).

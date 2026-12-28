@@ -596,12 +596,14 @@ endif()
 
 # lw_rates — CTest gate for the Lyman-Werner rate coefficients
 # (solve/integrator.h lw_rates) and the H- photodetachment factor of the
-# spectral shape (kinetics/lw_spectrum.h): H2 and the default H- rate
-# bit-identical to the previous expressions, the HD rate against 40-digit
-# literals of Wolcott-Green & Haiman (2011) eq. 8, the factor against adaptive
-# quadrature and the literature, and the run-time reader of the collapse
-# applications.  The cross-shielding factors of WG11 eqs. 11-13 and their wiring through
-# chem_full_step (reads data/primordial.h5).  See lw_rates.cc.
+# spectral shape (kinetics/lw_spectrum.h): H2 bit-identical to Wolcott-Green &
+# Haiman (2019) eqs. 7-8 written out in the test and within 10% of the fit drawn
+# in their Fig. 2, the default H- rate bit-identical to 1.1e-10 J_LW21, the HD
+# rate against 40-digit literals of Wolcott-Green & Haiman (2011) eq. 8, the
+# factor against adaptive quadrature and the literature, and the run-time reader
+# of the collapse applications.  The cross-shielding factors of WG11 eqs. 11-13
+# and their wiring through chem_full_step (reads data/primordial.h5).  See
+# lw_rates.cc.
 add_executable(lw_rates lw_rates.cc)
 target_link_libraries(lw_rates PRIVATE arche::arche)
 target_compile_definitions(lw_rates PRIVATE

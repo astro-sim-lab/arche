@@ -339,12 +339,14 @@ inline LwRates lw_rates(double nH, double T_K, const ChemShielding& shield,
   const double log10_nH = std::log10(nH > 0.0 ? nH : 1.0);
   // The WG19 exponent is fitted for T <= 8000 K; its linear extrapolation in log T
   // turns negative at high density from T ~ 1.1e4 K, where f_sh would exceed 1 and grow
-  // with the column. Above 8000 K the exponent keeps its 8000 K value (alpha >= 0.130 at
+  // with the column. Above 8000 K the exponent keeps its 8000 K value (alpha >= 0.1298 at
   // every density, so f_sh <= 1), continuous in T; b5 follows the actual T.
   const double log10_TK = std::log10(T_K > 0.0 ? std::min(T_K, 8000.0) : 1.0);
   const double A1_H2 = 0.8711 * log10_TK - 1.928;
   const double A2_H2 = -0.9639 * log10_TK + 3.892;
-  const double alpha_H2 = A1_H2 * std::pow(10.0, -0.2856 * log10_nH) + A2_H2;
+  // dexp of WG19 eq. 8 is the natural exponential: it reproduces the fit drawn in their
+  // Fig. 2, a power of ten does not (tests/lw_rates.cc [j]).
+  const double alpha_H2 = A1_H2 * std::exp(-0.2856 * log10_nH) + A2_H2;
   const double x_H2 = shield.Nc_H2 / 5.0e14;
   const double fsh_H2 =
       0.965 / std::pow(1.0 + x_H2 / b5_H2, alpha_H2) +
