@@ -32,7 +32,7 @@ n_H = 0.1 to 10²¹ cm⁻³, where runs of 2.1.0 stop by default:
 ζ₀ = 0, J_LW21 = 0 and f_ret = 1 where not given. Up to 10²³ cm⁻³ only the first row
 changes (−0.2 at 10²³ cm⁻³). In primordial gas (z = 20, flat
 spectrum) the J_LW21 above which H₂ does not cool the gas falls from ~2 × 10³ to
-~6 × 10².
+~9 × 10².
 
 The entries below give the size of each change alone, so they do not add up to the table.
 
@@ -328,6 +328,25 @@ The entries below give the size of each change alone, so they do not add up to t
 - Output (only with J_LW21 > 0): HD self-shielding sets in at lower n_H, where y(HD)
   rises by up to ~0.8 dex in the primordial networks and ~2 dex in the metal ones. T is
   lower by ≲ 0.01 dex (primordial) and ≲ 0.07 dex (metal).
+
+#### H₂ self-shielding: exponent of Wolcott-Green & Haiman (2019) (result change)
+
+- The factor `dexp(-0.2856 log n)` in eq. 8 of the fit is now the natural exponential; it
+  was taken as a power of ten, which does not reproduce the fit drawn in Fig. 2 of the
+  paper. No option keeps the earlier form. See
+  [physics, Chapter 7 §7.1.1](physics/07_external_irradiation.md#711-lymanwerner-photodissociation-and-photodetachment).
+- Output (only with J_LW21 > 0): within the range of the fit (N_H2 ≤ 10¹⁷ cm⁻²) the H₂
+  photodissociation rate falls by up to a factor of ~4 (n_H = 10³ cm⁻³, 8000 K,
+  10¹⁷ cm⁻²), at larger columns by more. H₂ cooling starts at lower density, and log₁₀ T
+  at the same n_H near that onset is lower by up to ~1.1 in primordial gas (z = 20,
+  J_LW21 = 600) and ~1.5 in the full metal network at Z = 10⁻³ Z☉ (z = 0,
+  J_LW21 = 10³). J_crit of the primordial track (z = 20, flat spectrum) rises by
+  ~0.2 dex, from J_LW21 ~ 500 to ~900. With J_LW21 = 0 T changes by rounding at most
+  (relative 1e-8).
+- This correction was added to 2.1.0 after its first publication, with the same version
+  number. A copy with `std::pow(10.0, -0.2856 * log10_nH)` in
+  `src/include/solve/integrator.h` is the earlier one: update it before runs with
+  J_LW21 > 0.
 
 #### Lyman–Werner cross-shielding (default change)
 
