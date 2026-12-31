@@ -142,11 +142,14 @@
 //     Lambda_net    (N_rows,)       — net cooling Λ_line+Λ_cnt+Λ_chem − Γ_CR
 //                                     [erg g^-1 s^-1]
 //     Lambda_line   (N_rows,)       — total line cooling (H2+HD+Lya)
-//     Lambda_cnt    (N_rows,)       — continuum (dust+H ff+H2 CIA) cooling
+//     Lambda_cnt    (N_rows,)       — continuum cooling, equal to Lambda_gas
+//                                     (no dust in this network)
 //     Lambda_chem   (N_rows,)       — chemical (endothermic reaction) cooling
 //     Gamma_cmp     (N_rows,)       — compressional heating p/ρ/t_eff
-//     Lambda_gas    (N_rows,)       — gas (H ff + H2 CIA) cooling,
-//                                     subset of Lambda_cnt
+//     Lambda_gas    (N_rows,)       — gas continuum cooling: H and H- free-bound
+//                                     and free-free, H2-H2 and H2-He collision-
+//                                     induced emission; with PRIM_CONT_EMISSION=
+//                                     lte_table from the tabulated mean opacity
 //     Lambda_Lya    (N_rows,)       — Lyman-alpha cooling
 //     Lambda_H2     (N_rows,)       — H2 line cooling
 //     Lambda_HD     (N_rows,)       — HD line cooling

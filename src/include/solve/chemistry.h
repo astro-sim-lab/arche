@@ -731,9 +731,12 @@ ChemFullRates chem_integrate_adaptive(
     }();
     // Saha or network for this attempt, decided at its start.
     double shift = -1.0;
+    bool no_state = false;
     const bool saha =
-        integ::saha_regime<Model>(nH, y0, T0, pa, tbl, cell.var, &shift, shield);
+        !pr.no_saha && integ::saha_regime<Model>(nH, y0, T0, pa, tbl, cell.var, &shift,
+                                                 &no_state, shield);
     if (shift >= 0.0) st.saha_nonthermal_shift = shift;
+    st.saha_unsolved_attempts += int(pr.no_saha || no_state);
     cache->clear();
     auto step = [&](const std::array<double, N_sp>& ys, double Ts, double hs,
                     const ChemParams& ps, const integ::EscOf<Model>& es0,
@@ -795,6 +798,15 @@ ChemFullRates chem_integrate_adaptive(
         b2 = step(b1.y, b1.T, 0.5 * h, pm, b1.es_end, true, gb2,
                   lu_half.get());
       }
+    }
+    // No Saha composition at a temperature these steps needed (e.g. where the equilibrium
+    // constants leave the range of double): the network takes this attempt from the same
+    // state with the same width, and the rest of the call.
+    if (a.no_saha_state || b1.no_saha_state || b2.no_saha_state) {
+      pr.no_saha = true;
+      --st.attempted_substeps;  // not refused: taken by the network instead
+      h = h_ctrl;
+      continue;
     }
     const int newton = a.newton + b1.newton + b2.newton;
     st.newton_total += newton;

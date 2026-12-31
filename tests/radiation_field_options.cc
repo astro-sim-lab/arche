@@ -73,6 +73,7 @@
 #include <string>
 #include <vector>
 
+#include "half_jeans_column.h"
 #include "cooling/cooling_grain.h"
 #include "kinetics/photo_reverse_field.h"
 #include "solve/chemistry.h"
@@ -453,13 +454,14 @@ std::vector<double> base_rates(const Table& tbl, double nH, double T,
   // (tests/photo_reverse_levels.cc).
   p.photo_reverse_levels = arche::PhotoReverseLevels::lte;
   auto k = std::make_unique<std::array<double, 2 * Model::N_react>>();
-  arche::compute_base_rates<Model>(nH, T, 2.27, p, tbl, *k);
+  arche::compute_base_rates<Model>(nH, T, 2.27, p, tbl, *k,
+                                   half_jeans_column(nH, T, 2.27));
   return std::vector<double>(k->begin(), k->end());
 }
 
-// The kernel's reaction-side tau (one-sided column rho lambda_J / 2, metal
-// parenthesization) and the grain weight w_d of its two opacities
-// (MassPerH::Constant, so the dust factor per gram is 1).
+// The kernel's reaction-side tau on the column that base_rates passes (rho lambda_J / 2)
+// and the grain weight w_d of its two opacities (MassPerH::Constant, so the dust factor
+// per gram is 1).
 double kernel_tau(double nH, double T, double T_gr, double Z, double& w_d) {
   using namespace arche::phys;
   const double rho = nH * arche::kMassPerHConstant * m_p;

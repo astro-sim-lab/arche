@@ -16,9 +16,18 @@
 //       relative); every other coefficient is bit-identical; tau = 0 gives 0.
 //   [b] Nakauchi2021 and Nakauchi2021_Minimal with PhotoReverseField::Tgas and
 //       Mix (grains at 30 K), the depth passed to compute_base_rates: the same.
-//   [c] Nakauchi2019 and Nakauchi2019_Minimal, whose depth follows from the state:
+//   [c] Nakauchi2019 and Nakauchi2019_Minimal on the column rho lambda_J / 2:
 //       along n_H the depth passes 1e-10, and the reverse of H- + photon changes
 //       by less than 5 % for each step of 1 % in n_H.
+//   [d] the column is ChemShielding::cnt_column, the one of the continuum cooling
+//       (every model, both continuum choices of the models without grains), through
+//       the integrator (integ::continuum_at, integ::base_rates): every photon
+//       reverse is 0 at cnt_column = 0 and is e1(tau) times a constant (1e-11) for
+//       cnt_column = 1e-6 to 1e6 g cm^-2, with tau the depth that the cooling
+//       returns (abundances_tau: prim_photon_tau on that column).  At a fixed column
+//       the photon reverses do not depend on the Jeans length: they are bit-identical
+//       for mu = 1.2 and 2.4 (PhotoReverseLevels::lte, since the line escape of the H
+//       level populations does depend on it).
 //
 // Usage:  photo_reverse_thin [primordial.h5] [metal_grain.h5]
 
@@ -29,8 +38,10 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "half_jeans_column.h"
 #include "solve/chemistry.h"
 
 namespace {
@@ -127,7 +138,7 @@ void check_metal(const std::string& name, const Table& tbl, int n_loop) {
         [&](double tau) {
           auto k = std::make_unique<std::array<double, 2 * Model::N_react>>();
           const ContinuumPhotons photons{tau, 1.0e-4, 3.0e-4};
-          compute_base_rates<Model>(1.0, kT, 1.23, p, tbl, *k, &photons);
+          compute_base_rates<Model>(1.0, kT, 1.23, p, tbl, *k, 0.0, &photons);
           return std::vector<double>(k->begin(), k->end());
         });
   }
@@ -141,11 +152,9 @@ void check_prim(const std::string& name, const Table& tbl, int slot_Hm) {
   bool positive = true;
   for (double nH = 1.0e-2; nH < 1.0e10; nH *= step) {
     auto k = std::make_unique<std::array<double, 2 * Model::N_react>>();
-    compute_base_rates<Model>(nH, kT, 1.23, p, tbl, *k);
-    const double rho = nH * kMassPerHConstant * phys::m_p;
-    const double lj =
-        std::sqrt(phys::pi * phys::k_B * kT / (phys::G * 1.23 * phys::m_p * rho));
-    tau = prim_photon_tau(nH, kT, rho, rho * (0.5 * lj), p);
+    const double column = half_jeans_column(nH, kT, 1.23);
+    compute_base_rates<Model>(nH, kT, 1.23, p, tbl, *k, column);
+    tau = prim_photon_tau(nH, kT, nH * kMassPerHConstant * phys::m_p, column, p);
     if (prev == 0.0) tau_first = tau;
     const double rev = (*k)[slot_Hm + Model::N_react];
     positive = positive && rev > 0.0;
@@ -158,6 +167,79 @@ void check_prim(const std::string& name, const Table& tbl, int slot_Hm) {
                 "step in n_H %.2f %%",
                 name.c_str(), tau_first, tau, 100.0 * worst);
   check(positive && tau_first < 1.0e-11 && tau > 1.0e-9 && worst < 0.05, buf);
+}
+
+template <class Model, class Table>
+void check_column(const std::string& name, const Table& tbl, int n_loop, double nH, double T,
+                  ContEmission emission) {
+  using Sp = typename Model::Sp;
+  constexpr int N = Model::N_react;
+  std::vector<int> photon;
+  for (int i = 0; i < n_loop; ++i) {
+    const auto& r = tbl.reactions[i];
+    if (r.num < 1 || r.num > N || r.products[2] != Table::IDX_PHOTON) continue;
+    photon.push_back(r.num - 1 + N);
+  }
+  ChemParams p = params_of(PhotoReverseField::Tgas);
+  p.cont_emission = emission;
+  p.photo_reverse_levels = PhotoReverseLevels::lte;
+  std::array<double, Model::N_sp> y{};
+  y[Sp::H] = p.H;
+  y[Sp::H2] = 0.5 * p.H2;
+  y[Sp::He] = p.He;
+  y[Sp::e] = p.electron_fraction;
+  y[Sp::Hp] = p.Hp;
+  y[Sp::Hm] = p.Hm;
+
+  ChemShielding shield;
+  integ::Context<Model> c;
+  c.nH = nH;
+  c.p = &p;
+  c.shield = &shield;
+  c.tbl = &tbl;
+  using Rates = std::array<double, 2 * N>;
+  auto at_column = [&](double column, double& tau) {
+    shield.cnt_column = column;
+    integ::Radiative rad;
+    integ::continuum_at<Model>(y, nH, T, p, shield, rad);
+    tau = cont_tau_at_abundances(emission, Model::has_grain)
+              ? prim_photon_tau(nH, T, nH * (kMassPerHConstant * phys::m_p), column, p)
+              : rad.tau;
+    auto k = std::make_unique<Rates>();
+    integ::base_rates<Model>(c, y, T, rad, *k);
+    return k;
+  };
+
+  double tau_ref = 0.0, tau_lo = 0.0, tau_hi = 0.0, tau = 0.0, worst = 0.0;
+  const auto ref = at_column(1.0, tau_ref);
+  int n_positive = 0;
+  for (const int s : photon) n_positive += (*ref)[s] > 0.0;
+  for (double column = 1.0e-6; column < 2.0e6; column *= 10.0) {
+    const auto k = at_column(column, tau);
+    if (tau_lo == 0.0) tau_lo = tau;
+    tau_hi = tau;
+    for (const int s : photon)
+      if ((*ref)[s] > 1.0e-290)
+        worst = std::max(worst, std::abs((*k)[s] / (*ref)[s] * field_dilution(tau_ref) /
+                                             field_dilution(tau) - 1.0));
+  }
+  const auto none = at_column(0.0, tau);
+  bool zero = tau == 0.0;
+  for (const int s : photon) zero = zero && (*none)[s] == 0.0;
+
+  auto k1 = std::make_unique<Rates>(), k2 = std::make_unique<Rates>();
+  compute_base_rates<Model>(nH, T, 1.2, p, tbl, *k1, 1.0);
+  compute_base_rates<Model>(nH, T, 2.4, p, tbl, *k2, 1.0);
+  bool same = true;
+  for (const int s : photon) same = same && bit_eq((*k1)[s], (*k2)[s]);
+
+  char buf[300];
+  std::snprintf(buf, sizeof buf,
+                "%s n_H %.0e T %.0f: %d photon reverses on cnt_column: 0 at 0, / e1(tau) constant "
+                "for tau = %.1e to %.1e (max rel %.2e), %s of lambda_J",
+                name.c_str(), nH, T, n_positive, tau_lo, tau_hi, worst,
+                same ? "independent" : "NOT independent");
+  check(n_positive > 0 && zero && worst < kTol && tau_lo < 1.0e-3 && tau_hi > 1.0 && same, buf);
 }
 
 }  // namespace
@@ -185,6 +267,21 @@ int main(int argc, char** argv) {
     std::printf("[c] models without grains\n");
     check_prim<Nakauchi2019>("Nakauchi2019", *prim, 7 - 1);
     check_prim<Nakauchi2019_Minimal>("Nakauchi2019_Minimal", *prim_min, 1);
+    std::printf("[d] the column is ChemShielding::cnt_column\n");
+    for (const auto e : {ContEmission::abundances_tau, ContEmission::lte_table}) {
+      const std::string tag = e == ContEmission::lte_table ? " lte_table" : " abundances_tau";
+      check_column<Nakauchi2019>("Nakauchi2019" + tag, *prim, zero_metal::loop::n_std, 1.0e16,
+                                 3000.0, e);
+      check_column<Nakauchi2019_Minimal>("Nakauchi2019_Minimal" + tag, *prim_min,
+                                         zero_metal_minimal::loop::n_std, 1.0e16, 3000.0, e);
+    }
+    // gas-dominated, then dust-dominated opacity
+    for (const auto& [nH, T] : {std::pair{1.0e16, 3000.0}, std::pair{1.0e14, 500.0}}) {
+      check_column<Nakauchi2021>("Nakauchi2021", *metal, n_metal, nH, T, ContEmission::lte_table);
+      check_column<Nakauchi2021_Minimal>("Nakauchi2021_Minimal", *metal_min,
+                                         Nakauchi2021_Minimal::N_react, nH, T,
+                                         ContEmission::lte_table);
+    }
   } catch (const std::exception& e) {
     std::printf("EXCEPTION: %s\n", e.what());
     return 2;

@@ -7,7 +7,8 @@
 Writes src/include/cooling/gas_opacity_cia.h, the table that
 src/include/cooling/gas_opacity.h (gas_mean_opacity) interpolates for the H2-H2 and
 H2-He collision-induced absorption in the Planck and Rosseland means at the cell's
-abundances (ChemParams::cont_emission = ContEmission::abundances_tau).
+abundances (ChemParams::cont_emission = ContEmission::abundances_tau), and for the thin
+collision-induced emission (cnt_thin_abund, also ContEmission::abundances).
 
 Input: the HITRAN CIA files (Karman et al. 2019, Icarus 328, 160; Richard et al.
 2012, JQSRT 113, 1276) H2-H2_2011.cia (Abel, Frommhold, Li & Hunt 2011, J. Phys.
@@ -28,7 +29,7 @@ Check printed: for the H2 pair at fixed number densities, the Planck mean of the
 table (as the C++ side evaluates it: 64-node trapezoid in ln x, x = h nu / kT in
 [0.01, 100]) against the same mean of the full-resolution HITRAN data, and against
 the thin emissivity fits of Matsukoba et al. (2019, MNRAS 484, 2605, Table A2;
-Borysow, Jorgensen & Fu 1997 data) through Kirchhoff's law.
+Borysow, Jorgensen & Zheng 1997 data, not used for the emission) through Kirchhoff's law.
 
 Usage:  python3 tools/python/gen_gas_opacity_cia.py H2-H2_2011.cia H2-He_2011.cia \
             > src/include/cooling/gas_opacity_cia.h

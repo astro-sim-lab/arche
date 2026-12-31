@@ -32,6 +32,7 @@
 #include <memory>
 #include <stdexcept>
 
+#include "half_jeans_column.h"
 #include "collapse_driver.h"
 #include "model_traits.h"
 #include "solve/chemistry.h"
@@ -101,13 +102,13 @@ void run(const char* name, const Tbl& tbl, bool has_row59) {
   for (double T : {10.0, 20.0, 30.0, 50.0, 100.0, 300.0, 1000.0, 1.0e4}) {
     for (double nH : {1.0e2, 1.0e8}) {
       p.dplus_h2_rate = DplusH2Rate::ga08;
-      arche::compute_base_rates<Model>(nH, T, mu, p, tbl, kg);
+      arche::compute_base_rates<Model>(nH, T, mu, p, tbl, kg, half_jeans_column(nH, T, mu));
       wa = std::fmax(wa, std::fabs(kg[j57] / ga08_39(T) - 1.0));
       if (j59 >= 0) w59 = std::fmax(w59, std::fabs(kg[j59]));
       const double qg = kg[j57] / kg[j57 + NR];
       for (const Choice& c : fixed) {
         p.dplus_h2_rate = c.r;
-        arche::compute_base_rates<Model>(nH, T, mu, p, tbl, kc);
+        arche::compute_base_rates<Model>(nH, T, mu, p, tbl, kc, half_jeans_column(nH, T, mu));
         wb = std::fmax(wb, kc[j57] == c.k ? 0.0 : 1.0);
         wc = std::fmax(wc, std::fabs(kc[j57] / kc[j57 + NR] / qg - 1.0));
         if (j59 >= 0) w59 = std::fmax(w59, std::fabs(kc[j59]));
@@ -121,7 +122,7 @@ void run(const char* name, const Tbl& tbl, bool has_row59) {
   // The values at 20, 50 and 100 K, for the record.
   p.dplus_h2_rate = DplusH2Rate::ga08;
   for (double T : {20.0, 50.0, 100.0}) {
-    arche::compute_base_rates<Model>(1.0e4, T, mu, p, tbl, kc);
+    arche::compute_base_rates<Model>(1.0e4, T, mu, p, tbl, kc, half_jeans_column(1.0e4, T, mu));
     std::printf("      T = %g K: k_fwd = %.4e, k_rev = %.4e cm^3 s^-1\n", T, kc[j57],
                 kc[j57 + NR]);
   }

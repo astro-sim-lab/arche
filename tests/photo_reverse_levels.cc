@@ -48,6 +48,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "half_jeans_column.h"
 #include "solve/chemistry.h"
 
 namespace {
@@ -231,7 +232,7 @@ std::vector<double> rates(const Table& tbl, double nH, double T, double mu,
   p.H2 = 2.0 * y[Sp::H2];
   p.He = y[Sp::He];
   auto k = std::make_unique<std::array<double, 2 * Model::N_react>>();
-  compute_base_rates<Model>(nH, T, mu, p, tbl, *k);
+  compute_base_rates<Model>(nH, T, mu, p, tbl, *k, half_jeans_column(nH, T, mu));
   return std::vector<double>(k->begin(), k->end());
 }
 

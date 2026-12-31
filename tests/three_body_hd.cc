@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "half_jeans_column.h"
 #include "model_traits.h"
 #include "solve/chemistry.h"
 
@@ -48,7 +49,8 @@ void run(const char* name, const Tbl& tbl) {
   for (double T : {30.0, 60.0, 106.0, 300.0, 1000.0, 3000.0, 1.0e4}) {
     double ratio_hi = 0.0;
     for (double nH : {1.0e2, 1.0e8, 1.0e20, 1.0e22}) {
-      arche::compute_base_rates<Model>(nH, T, mu, p, tbl, k);
+      arche::compute_base_rates<Model>(nH, T, mu, p, tbl, k,
+                                       half_jeans_column(nH, T, mu, p.mass_factor_per_h_nucleus));
       const double kf19 = k[s19], kr50 = k[s50 + NR], kf50 = k[s50];
       worst_a = std::fmax(worst_a, kr50 == kf19 ? 0.0 : std::fabs(kr50 / kf19 - 1.0) + 1.0);
       if (nH >= 1.0e20 && kr50 > 0.0 && kf50 > 0.0) {

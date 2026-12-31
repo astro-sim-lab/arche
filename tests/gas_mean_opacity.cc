@@ -11,9 +11,9 @@
 //       4 pi f(T) n(A) n(B) / rho, with the Saha factors of their eq. A9 for the
 //       bound-free terms (z_H = z_e = 2, z_H+ = z_H- = 1, chi = 13.6 and 0.755 eV):
 //       H- bf within 4 % and H ff within 2 % at 1000-20000 K, H bf within 4 % at 2000-20000 K,
-//       H2-H2 CIA within 5 % at 1000-2000 K and H2-He within 30 % (HITRAN against the
-//       Borysow data of M19); H- ff 1.55-1.70 times the fit at 1000-7000 K (the fit
-//       applies the stimulated emission twice, pi^2/6 = 1.645; see gas_opacity.h).
+//       H2-H2 CIA within 5 % at 1000-2000 K and H2-He within 30 % (HITRAN against
+//       M19's CIE fits, which the emission does not use); H- ff 1.55-1.70 times the fit at
+//       1500-20000 K (the fit applies the stimulated emission twice, pi^2/6 = 1.645).
 //   [b] the means at LTE abundances (H, H+, e, H-, H2, He; Saha with M19's z and chi,
 //       z_H2 a level sum, below) against M19 Tables A3 and A4 at log T = 2.7-4.2 and
 //       log rho = -16, -12, -8, -6: kappa_P within 0.1 dex; kappa_R within 0.1 dex at
@@ -66,6 +66,7 @@
 #include <memory>
 #include <stdexcept>
 
+#include "half_jeans_column.h"
 #include "cooling/gas_opacity.h"
 #include "models/metal_grain/traits.h"
 #include "models/primordial/traits.h"
@@ -116,13 +117,16 @@ void check_processes() {
     };
     const double r_hmbf = P(0, 0, 0, n, 0, 0) / (4 * pi * m19_f(a_Hmfb, T) / saha_Hm(T) / B);
     const double r_hff = P(0, n, n, 0, 0, 0) / (4 * pi * m19_f(a_Hff, T) / B);
-    const double r_hmff =
-        (P(n, 0, n, 0, 0, 0) - P(n, 0, 0, 0, 0, 0)) / (4 * pi * m19_f(a_Hmff, T) / B);
+    // Without the ground-state H bf term, 4e14 times larger at 7000 K and n(H) = n(e) = 1:
+    // the difference of two means would keep only two digits.
+    const double r_hmff = arche::gas_planck_means(T, rho, n, 0, n, 0, 0, 0, false).kP /
+                          (4 * pi * m19_f(a_Hmff, T) / B);
     std::printf("     T = %6.0f K: H- bf %.4f, H ff %.4f, H- ff %.4f", T, r_hmbf, r_hff,
                 r_hmff);
     w_hmbf = std::fmax(w_hmbf, std::fabs(r_hmbf - 1));
     w_hff = std::fmax(w_hff, std::fabs(r_hff - 1));
-    if (T <= 7000.) {  // above, the H bf term of n(H) swamps the difference
+    // Below 1400 K kP follows the continuation of John's fit.
+    if (T >= 1500.) {
       lo_ff = std::fmin(lo_ff, r_hmff);
       hi_ff = std::fmax(hi_ff, r_hmff);
     }
@@ -146,7 +150,7 @@ void check_processes() {
   check(w_hmbf <= 0.04, "H- bf within 4 % of M19 (1000-20000 K)", w_hmbf);
   check(w_hff <= 0.02, "H ff within 2 % of M19 (1000-20000 K)", w_hff);
   check(w_hbf <= 0.04, "H bf (ground level) within 4 % of M19 (2000-20000 K)", w_hbf);
-  check(lo_ff >= 1.55 && hi_ff <= 1.70, "H- ff 1.55-1.70 x the M19 fit (1000-7000 K; pi^2/6)", hi_ff);
+  check(lo_ff >= 1.55 && hi_ff <= 1.70, "H- ff 1.55-1.70 x the M19 fit (1500-20000 K; pi^2/6)", hi_ff);
   check(w_hh <= 0.05, "H2-H2 CIA within 5 % of M19 (1000-2000 K)", w_hh);
   check(w_he <= 0.30, "H2-He CIA within 30 % of M19 (1000-2000 K)", w_he);
 }
@@ -586,14 +590,14 @@ void check_wiring(const std::string& prim_h5, const std::string& metal_h5) {
     p.He = y[Sp::He];
     const double mu = 1.25;
     const double rho = nH1 * (p.mass_factor_per_h_nucleus * mp);
-    const double lJ = std::sqrt(pi * kB * T1 / (arche::phys::G * mu * mp * rho));
+    const double col = half_jeans_column(nH1, T1, mu);
     std::array<double, 2 * M::N_react> kA7{}, kL7{};
     p.cont_emission = arche::ContEmission::abundances_tau;
-    arche::compute_base_rates<M>(nH1, T1, mu, p, tbl, kA7);
-    const double tph = arche::prim_photon_tau(nH1, T1, rho, rho * (0.5 * lJ), p);
+    arche::compute_base_rates<M>(nH1, T1, mu, p, tbl, kA7, col);
+    const double tph = arche::prim_photon_tau(nH1, T1, rho, col, p);
     p.cont_emission = arche::ContEmission::lte_table;
-    arche::compute_base_rates<M>(nH1, T1, mu, p, tbl, kL7);
-    const double ttab = arche::detail::eval_opacity(T1, rho) * rho * (0.5 * lJ);
+    arche::compute_base_rates<M>(nH1, T1, mu, p, tbl, kL7, col);
+    const double ttab = arche::detail::eval_opacity(T1, rho) * col;
     const int i7 = 6 + M::N_react;
     // field_dilution's form (kinetics/rates.h): t - t^2/2 below 1e-3, 1 - e^-t above.
     auto esc = [](double t) { return t <= 1.0e-3 ? t - 0.5 * t * t : 1.0 - std::exp(-t); };

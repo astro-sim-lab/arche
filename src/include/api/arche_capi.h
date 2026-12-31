@@ -88,7 +88,7 @@ typedef struct {
   // Error control of the integrator (see ChemParams in core/state.h).
   double rtol, atol, rtol_T;   // relative / absolute (per H) / temperature
   int internal_max_steps;      // attempted internal steps per call
-  int use_saha;                // 1 = Saha regime above saha_threshold_nH
+  int use_saha;                // 1 = Saha regime above saha_threshold_nH, T >= 2000 K
   double saha_threshold_nH;    // [cm^-3]
   double saha_nonthermal_tol;  // allowed non-thermal shift of y_e (0 = never)
   // Mass per H nucleus m_H (rho = n_H m_H; arche::MassPerH, core/state.h):

@@ -94,6 +94,9 @@ struct SolveStatus {
   // BDF chord residual evaluations, including rejected line-search trials and
   // excluding matrix assembly. The Newton counters include all BDF LU solves.
   int bdf_newton_evaluations = 0;
+  // Attempts in the Saha regime (ChemParams::use_saha) taken with the network because the
+  // Saha composition was not found. C++ only (not in the C API status).
+  int saha_unsolved_attempts = 0;
 };
 
 // ---------------------------------------------------------------------------
@@ -125,7 +128,8 @@ using ChemStateMG = ChemState<metal_grain::N_sp>;
 //
 // Every column (Nc_*, cnt_column) is one-sided: from the cell to the edge of the
 // region the radiation crosses (the collapse applications: from the centre of a
-// core of diameter lambda_J to its edge, L = min(lambda_J / 2, 3 v_D t_eff)).
+// core of diameter lambda_J to its edge: L = min(lambda_J / 2, 3 v_D t_eff) for the
+// lines, lambda_J / 2 for the continuum, which a velocity gradient does not let escape).
 // Every consumer takes it as given: the H2 and HD escape fractions, the LW self-
 // and cross-shielding factors and the metal-line optical depths.
 //
@@ -142,8 +146,9 @@ struct ChemShielding {
   double Nc_H = 0.0;   // H I (atomic H) column density [cm^-2]; LW cross-shielding
   double Nc_H2 = 0.0;  // H2 column density [cm^-2]
   double Nc_HD = 0.0;  // HD column density [cm^-2]
-  // One-sided column mass of the continuum, rho*L [g cm^-2]; 0 (default) =
-  // optically thin. chem_full_step derives the continuum depth from it at every state it
+  // One-sided column mass of the continuum, rho*L [g cm^-2], of the cooling, the grain
+  // temperature and the photo reverses; 0 (default) = optically thin, where every photo
+  // reverse is 0. chem_full_step derives the continuum depth from it at every state it
   // evaluates, tau = (k_gas + k_gr) * cnt_column, esc = tau > 1 ? 1/tau^2 : 1 (models
   // without grains: ChemParams::cont_escape, ContEscape below), solving
   // the grain temperature and tau together (cooling/grain.h grtemp_consistent). A depth
@@ -204,8 +209,9 @@ struct ChemFullRates {
   double Lambda_CII = 0.0;
   double Lambda_CI = 0.0;
   double Lambda_OI = 0.0;
-  double Lambda_gr = 0.0;   // grain continuum cooling
-  double Lambda_gas = 0.0;  // gas (ff+CIA) continuum cooling
+  // Split of Lambda_cnt:
+  double Lambda_gr = 0.0;   // grain continuum cooling (metal_grain only)
+  double Lambda_gas = 0.0;  // gas continuum cooling, every model (ContEmission)
   // Opacities, continuum depth and grain temperature of the interval's end state.
   // Gas opacity [cm^2/g]: the table's kappa_gas, or under abundances_tau
   // sqrt(kappa_P kappa_R) at the end state (chem_full_step).
@@ -446,8 +452,9 @@ inline constexpr double kMassPerHConstant = 1.0 + 4.0 * abundance_ref::yHe;
 //                 before these options and the default until abundances_tau.
 //   abundances  — the optically thin emissivities of H free-bound, H- free-bound,
 //                 H- free-free, H free-free, H2-H2 and H2-He collision-induced emission
-//                 at the cell's abundances (Matsukoba et al. 2019, Appendix A.1;
-//                 cnt_thin_abund), times (1 - T_rad^4/T^4) beta_cont. The depth
+//                 at the cell's abundances (cnt_thin_abund: Matsukoba et al. 2019,
+//                 Appendix A.1; H- free-free and the collision-induced terms from the
+//                 Planck means of their absorption), times (1 - T_rad^4/T^4) beta_cont. The depth
 //                 tau_cont, hence beta_cont, stays that of kappa_gas.
 //   abundances_tau — the emission of `abundances`, and the depth from the Planck and
 //                 Rosseland means at the cell's abundances (gas_planck_means,
@@ -458,7 +465,7 @@ inline constexpr double kMassPerHConstant = 1.0 + 4.0 * abundance_ref::yHe;
 //                 used wherever tau_cont enters for
 //                 the gas: beta_cont, the continuum attenuation of the H2/HD lines
 //                 (line_cool), and the photon factor of the photo reverses in the
-//                 rate kernel (its one-sided column rho lambda_J / 2).
+//                 rate kernel (kappa_P on the same column, prim_photon_tau).
 //   model_default — the default: abundances_tau for the models without grains,
 //                 lte_table for the grain models.
 // For grains, abundances_tau adds the dust absorption to the gas spectrum
@@ -676,8 +683,9 @@ struct ChemParams {
   // most this fraction (solve/chemreact.h, saha_nonthermal_shift; reported in
   // SolveStatus::saha_nonthermal_shift). 0 = never. Default 1e-3.
   double saha_nonthermal_tol = 1.0e-3;
-  // High-density Saha regime (solve/integrator.h saha_step): for nH > saha_threshold_nH when
-  // use_saha is true (and, with zeta or zeta_X > 0, only as saha_nonthermal_tol allows).
+  // High-density Saha regime (solve/integrator.h saha_step): for nH > saha_threshold_nH and
+  // T >= 2000 K (integ::kSahaMinT) when use_saha is true (and, with zeta or zeta_X > 0, only
+  // as saha_nonthermal_tol allows).
   // use_saha = false solves the kinetic network by Newton at every density. The Saha
   // solvers carry approximations made for nH > 1e18 (e.g. the primordial one keeps He+
   // out of the charge balance), so a threshold below the default of 1e18 is outside what

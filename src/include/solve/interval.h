@@ -65,6 +65,8 @@ struct IntervalProgress {
   integ::Radiative end;      // the latest accepted step's end state
   integ::EscOf<Model> es{};  // the escape state there
   SolveStatus st;
+  // A Saha step of this call found no composition: the rest of the call is the network's.
+  bool no_saha = false;
 
   // An attempt of width h refused for `why`.
   void reject(SolveFailure why, double h) {

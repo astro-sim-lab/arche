@@ -25,6 +25,8 @@
 // the HDF5 row order; a violation means the data file layout and the C++
 // constants have drifted out of sync (update both together).
 // ---------------------------------------------------------------------------
+#include <array>
+
 #include "core/species_index.h"
 
 namespace arche {
@@ -71,6 +73,19 @@ constexpr int H2_He_dis = 36;  // k_rxn[36]: H2 + He -> 2H + He
 
 // ── He+ ──
 constexpr int Hep_H2_to_H2p_He = 29;  // k_rxn[29]: He+ + H2 -> H2+ + He
+
+// ── Reactions with an excited H or D atom among the products
+//    (hydrogen_excitation::correct) ──
+constexpr int H2p_e_to_2H = 16;     // k_rxn[16]: H2+ + e -> 2H
+constexpr int HeHp_e_to_H_He = 35;  // k_rxn[35]: HeH+ + e -> H + He
+constexpr int HDp_e_to_H_D = 61;    // k_rxn[61]: HD+ + e -> H + D
+constexpr int Dp_Dm_to_2D = 63;     // k_rxn[63]: D+ + D- -> 2D
+constexpr int Hp_Dm_to_H_D = 64;    // k_rxn[64]: H+ + D- -> H + D
+constexpr int Dp_Hm_to_D_H = 81;    // k_rxn[81]: D+ + H- -> D + H
+constexpr std::array<int, 4> mutual_neutralization{Hm_Hp_to_2H, Dp_Dm_to_2D,
+                                                   Hp_Dm_to_H_D, Dp_Hm_to_D_H};
+constexpr std::array<int, 2> dissociative_recombination{H2p_e_to_2H,
+                                                        HDp_e_to_H_D};
 }  // namespace rxn
 
 // ---------------------------------------------------------------------------
@@ -307,6 +322,12 @@ static_assert(rxn::three_H >= 0 && rxn::three_H < 100);
 static_assert(rxn::H2H2_dis >= 0 && rxn::H2H2_dis < 100);
 static_assert(rxn::H2_He_dis >= 0 && rxn::H2_He_dis < 100);
 static_assert(rxn::Hep_H2_to_H2p_He >= 0 && rxn::Hep_H2_to_H2p_He < 100);
+static_assert(rxn::H2p_e_to_2H >= 0 && rxn::H2p_e_to_2H < 100);
+static_assert(rxn::HeHp_e_to_H_He >= 0 && rxn::HeHp_e_to_H_He < 100);
+static_assert(rxn::HDp_e_to_H_D >= 0 && rxn::HDp_e_to_H_D < 100);
+static_assert(rxn::Dp_Dm_to_2D >= 0 && rxn::Dp_Dm_to_2D < 100);
+static_assert(rxn::Hp_Dm_to_H_D >= 0 && rxn::Hp_Dm_to_H_D < 100);
+static_assert(rxn::Dp_Hm_to_D_H >= 0 && rxn::Dp_Hm_to_D_H < 100);
 
 // ---------------------------------------------------------------------------
 // Photon/dummy index used in the reaction table.

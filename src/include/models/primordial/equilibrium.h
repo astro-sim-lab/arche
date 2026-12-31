@@ -96,7 +96,7 @@ double fill_H_saha(double ye, double yh, double K_Hp, double K_Hm, double K_H2p,
 // from ye * y_X+ = K_X+ * y_X summed
 // over the dominant positive ions (below ~1300 K that is Li+, not H+, so an H+-only
 // start overflows the Li+ term). If both fail, ye and yh become NaN, so the caller's
-// output check rejects the step instead of accepting an unconverged state.
+// output check (saha_at) fails and the step is taken by the network (solve/chemistry.h).
 template <class Residual>
 void saha_solve_ye_yh(double& ye, double& yh, double K_H2,
                       double ion_sum_per_ye, double K_Hp, double yH_tot,

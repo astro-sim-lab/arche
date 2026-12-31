@@ -261,11 +261,13 @@ int main() {
   struct IonizedState {
     double nH, T, metallicity, electron, root;
   };
-  for (const auto& state : {IonizedState{1e9, 300.0, 1e-2, 1e-2, 125.4},
-                            IonizedState{1e9, 400.0, 1e-2, 1e-2, 138.1},
-                            IonizedState{1e11, 1200.0, 1e-4, 1e-2, 1275.0},
-                            IonizedState{1e9, 400.0, 1e-2, 1e-3, 79.81}}) {
-    const auto [density, t, z, ye, expected] = state;
+  for (const auto& state : {IonizedState{1e9, 300.0, 1e-2, 1e-2, 128.2},
+                            IonizedState{1e9, 400.0, 1e-2, 1e-2, 141.7},
+                            IonizedState{1e11, 1200.0, 1e-4, 1e-2, 1275.3},
+                            IonizedState{1e9, 400.0, 1e-2, 1e-3, 83.36}}) {
+    // Not a structured binding: C++17 does not let the lambda below capture one.
+    const double density = state.nH, t = state.T, z = state.metallicity,
+                 ye = state.electron, expected = state.root;
     const double mass_density = density * (mH * phys::m_p);
     const double column = 0.5 * mass_density *
         std::sqrt(phys::pi * phys::k_B * t / (phys::G * 1.27 * phys::m_p * mass_density));
@@ -333,8 +335,8 @@ int main() {
       gas_planck_means(solar_T, warm_rho, ah, ap, ae, am, 0.0, solar_d[5], false).kP_em;
   std::printf("Solar exchange: X/fit %.9g, X/spectral %.9g, spectral/fit %.9g\n",
               exchange / fit, exchange / spectral, spectral / fit);
-  check(solar.k_gr > 0.0 && exchange > 0.0 && exchange <= spectral && spectral / fit > 1.05 &&
-            spectral / fit < 1.07,
+  check(solar.k_gr > 0.0 && exchange > 0.0 && exchange <= spectral && spectral / fit > 0.97 &&
+            spectral / fit < 0.99,
         "solar dust respects the spectral budget and quantifies the fitted budget mismatch");
 
   ChemParams p;
@@ -522,8 +524,8 @@ int main() {
   p.He = 0.08;
   p.Hp = p.electron_fraction = 1e-4;
   std::array<double, 2 * Metal::N_react> rates, black_rates;
-  compute_base_rates<Metal>(1e13, 300.0, 1.27, p, *table, rates, &saturated.photons);
-  compute_base_rates<Metal>(1e13, 300.0, 1.27, p, *table, black_rates, &black);
+  compute_base_rates<Metal>(1e13, 300.0, 1.27, p, *table, rates, 0.0, &saturated.photons);
+  compute_base_rates<Metal>(1e13, 300.0, 1.27, p, *table, black_rates, 0.0, &black);
   check(saturated.photons.tau == cap_tau && saturated.k_gr > 0.0 &&
             std::equal(rates.begin(), rates.end(), black_rates.begin(),
                        [](double a, double b) { return std::isfinite(a) && near(a, b, 1e-14); }),

@@ -15,6 +15,7 @@
 #include <cmath>
 #include <limits>
 
+#include "cooling/gas_opacity.h"
 #include "core/finite.h"  // arche::is_finite, is_nan, is_inf (finite-math-only safe)
 #include "core/exp_range.h"
 #include "kinetics/rates.h"  // detail::eval_opacity (k_prm)
@@ -535,7 +536,7 @@ void line_cool(const std::array<double, N_sp>& y, double Nc_H2, double Nc_HD,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// cnt_cool — continuum (dust+gas) radiative cooling
+// cnt_cool — gas continuum cooling from the opacity table
 //   Uses the gas mean opacity table k_prm (detail::eval_opacity): Planck mean
 //   up to 7000 K, OPAL Rosseland mean from 8000 K, at rho = n_H mH m_p (mH as in
 //   line_cool).  The table itself is for one fixed composition.  Used with
@@ -577,7 +578,11 @@ inline void cnt_cool(double nH, double T_K, double T_rad, double esc_cnt,
 //     H  free-free    H+ + e -> H+ + e + ph     n(H+) n(e)
 //     H2-H2 CIE       H2 + H2 -> H2 + H2 + ph   n(H2) n(H2)
 //     H2-He CIE       H2 + He -> H2 + He + ph   n(H2) n(He)
-//   The fits hold for 500 K < T < 2e4 K (H- free-free: 900 K < T < 2e4 K), "generally
+//   H- free-free and the two CIE terms do not use eq. A4: their absorption coefficients
+//   (John 1988; HITRAN CIA) are net of stimulated emission, so Kirchhoff's law gives
+//     f_i(T) = int B_nu alpha_i dnu = (sigma T^4 / pi) <alpha_i>_Planck,
+//   with the Planck means of cooling/gas_opacity.h, i.e. of the depth.
+//   The other three fits hold for 500 K < T < 2e4 K, "generally
 //   within a few percent". Outside that range log10 f is continued linearly in lgT
 //   with the fit's slope at the nearer edge (a power law in T, continuous with its
 //   first derivative), so that a solve crossing an edge sees no jump.
@@ -628,17 +633,10 @@ inline CntThinFactors cnt_thin_factors_eval(double T_K, bool rec) {
                                                    0.0, 0.0};
   static constexpr std::array<double, 5> a_Hm_fb = {-31.211, 1.1678, -3.0473e-2,
                                                     0.0, 0.0};
-  static constexpr std::array<double, 5> a_Hm_ff = {-38.564, 3.4681, -0.17880,
-                                                    0.0, 0.0};
   static constexpr std::array<double, 5> a_H_ff = {-28.030, 0.54235, -5.3291e-3,
                                                    0.0, 0.0};
-  static constexpr std::array<double, 5> a_H2H2 = {75.232, -1.4487e2, 65.126,
-                                                   -12.304, 0.84166};
-  static constexpr std::array<double, 5> a_H2He = {87.458, -1.6412e2, 75.157,
-                                                   -14.482, 1.0120};
-  // Fitted ranges: log10(500), log10(900), log10(2e4)
+  // Fitted ranges: log10(500), log10(2e4)
   static const double lg500 = std::log10(500.0);
-  static const double lg900 = std::log10(900.0);
   static const double lg2e4 = std::log10(2.0e4);
 
   const double lgT = std::log10(T_K);
@@ -654,10 +652,15 @@ inline CntThinFactors cnt_thin_factors_eval(double T_K, bool rec) {
     r.H_fb = f(a_H_fb, lg500);
   }
   r.Hm_fb = f(a_Hm_fb, lg500);
-  r.Hm_ff = f(a_Hm_ff, lg900);
+  // int B_nu dnu times the Planck means per pair [cm^5] of gas_planck_means, whose
+  // coefficients already include stimulated emission.
+  namespace d = gas_opacity_detail;
+  const auto planck = d::eval_functions_of_T(T_K, d::kPHmff, d::kPHHe + 1);
+  const double B = (phys::sigma_B / phys::pi) * T_K * T_K * T_K * T_K;
+  r.Hm_ff = B * planck[d::kPHmff];
   r.H_ff = f(a_H_ff, lg500);
-  r.H2H2 = f(a_H2H2, lg500);
-  r.H2He = f(a_H2He, lg500);
+  r.H2H2 = B * planck[d::kPHH];
+  r.H2He = B * planck[d::kPHHe];
   return r;
 }
 }  // namespace detail

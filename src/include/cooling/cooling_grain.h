@@ -214,7 +214,7 @@ inline double grain_term(double nH, double rho, double T_K, double T_rad,
 //   T_gr_K    — updated grain temperature [K]
 //   k_gr     — grain opacity per gram of the cell's gas [cm^2/g]:
 //              kp_gr × Z_metal × dust_per_gram_factor(mH)
-//   k_gas    — gas (ff+CIA) opacity [cm^2/g]
+//   k_gas    — gas mean opacity of the table (detail::eval_opacity) [cm^2/g]
 //   Lambda_gr  — grain cooling [erg g^-1 s^-1] (grain_term)
 //   Lambda_gas — gas cooling   [erg g^-1 s^-1]
 //   Lambda_cnt — total = grain + gas [erg g^-1 s^-1]
@@ -297,7 +297,7 @@ struct GrainContinuum {
 };
 
 // Densities [cm^-3] in H, H+, e, H-, H2, He order; thin is the specific
-// energy emission [erg g^-1 s^-1] of Matsukoba et al. (2019), Appendix A.1.
+// energy emission [erg g^-1 s^-1] of cnt_thin_abund (cooling/cooling.h).
 GrainContinuum grain_continuum(double nH, double T, double T_rad, double column,
                                double metallicity, double mH, double T_seed,
                                const std::array<double, 6>& densities,

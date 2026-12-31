@@ -130,13 +130,16 @@
 // enters each step as constant rates (the part of dy that is not chemistry) and as
 // first-order sinks of the grain species (in the rates and the Jacobian).
 //
-// Saha regime (above ChemParams::saha_threshold_nH; with non-thermal ionisation, only
-// as ChemParams::saha_nonthermal_tol allows): the composition is the model's Saha state at T and the step
-// solves the same energy equation for T alone (saha_step).
+// Saha regime (above ChemParams::saha_threshold_nH and kSahaMinT; with non-thermal
+// ionisation, only as ChemParams::saha_nonthermal_tol allows): the composition is the
+// model's Saha state at T and the step solves the same energy equation for T alone
+// (saha_step).
 //
-// Scope: every model. Continuum: grain + gas (cnt_cool_metal_consistent) for the grain
-// models, gas (cnt_cool) otherwise. Lines: H2/HD/Ly-alpha from line_cool, and for the
-// metal models the metal lines and Ly-alpha from line_cool_metal.
+// Scope: every model. Continuum from the opacity table: grain + gas
+// (cnt_cool_metal_consistent) for the grain models, gas (cnt_cool) otherwise; at the
+// cell's abundances (ContEmission): grain_continuum and cnt_cool_abund. Lines:
+// H2/HD/Ly-alpha from line_cool, and for the metal models the metal lines and
+// Ly-alpha from line_cool_metal.
 // ---------------------------------------------------------------------------
 
 #include <algorithm>
@@ -973,29 +976,41 @@ void base_rates(const Context<Model>& c,
   const double mu =
       thermo::mean_molecular_weight(thermo::make_eos_composition<Model>(
           y, c.p->mass_factor_per_h_nucleus));
-  compute_base_rates<Model>(c.nH, T, mu, pl, *c.tbl, k,
+  compute_base_rates<Model>(c.nH, T, mu, pl, *c.tbl, k, c.shield->cnt_column,
                              uses_grain_continuum<Model>(pl) ? &rad.photons : nullptr);
 }
 
-// base_rates at y from k, the coefficients of base_rates at abundances that differ from
-// y only in the surface-coverage species (has_uv_shield: H2_p, H2O_p, H_c, D_c) at the
-// same T and T_gr: of all the coefficients only the grain-surface block reads those
-// species (compute_grain_surface_rates; the mean molecular weight does not), so that
-// block is evaluated again, with the expressions of compute_base_rates, and the rest
-// of k kept.
+// What the coverage of the grain surface is computed from, per H nucleus: H2O(p), H2(p)
+// and the sum H(c) + D(c) (models with has_uv_shield).
 template <class Model>
-void coverage_rates(const Context<Model>& c,
-                    const std::array<double, Model::N_sp>& y, double T,
+std::array<double, 3> coverage_abundances(const std::array<double, Model::N_sp>& y) {
+  using Sp = typename Model::Sp;
+  return {y[Sp::H2O_p], y[Sp::H2_p], y[Sp::H_c] + y[Sp::D_c]};
+}
+
+// Density of surface sites n_s [cm^-3]: one monolayer.
+template <class Model>
+double monolayer_density(const Context<Model>& c, double T_gr) {
+  const double rho = c.nH * c.p->mass_factor_per_h_nucleus * phys::m_p;
+  return surface_site_density(c.nH, grain_cross_section(c.p->Z_metal, rho, T_gr));
+}
+
+// The coefficients of base_rates at the coverage abundances q (coverage_abundances) from
+// k, those at another q and the same T, T_gr and other abundances: of all the
+// coefficients only the grain-surface block reads q (compute_grain_surface_rates; the
+// mean molecular weight does not), so that block is evaluated again, with the
+// expressions of compute_base_rates, and the rest of k kept.
+template <class Model>
+void coverage_rates(const Context<Model>& c, const std::array<double, 3>& q, double T,
                     double T_gr, std::array<double, 2 * Model::N_react>& k) {
   static_assert(Model::has_uv_shield && !Model::is_compact_metal,
                 "the full metal_grain network");
-  using Sp = typename Model::Sp;
   const ChemParams& p = *c.p;
   const double rho = c.nH * p.mass_factor_per_h_nucleus * phys::m_p;
   DirectRates<Model::N_react> kr{k};
-  compute_grain_surface_rates(kr, T, T_gr, rho, c.nH, p.Z_metal, y[Sp::H2_p],
-                              y[Sp::H2O_p], y[Sp::H_c] + y[Sp::D_c], p.zeta,
-                              p.T_cr_desorp, p.mass_factor_per_h_nucleus);
+  compute_grain_surface_rates(kr, T, T_gr, rho, c.nH, p.Z_metal, q[1], q[0],
+                              q[2], p.zeta, p.T_cr_desorp,
+                              p.mass_factor_per_h_nucleus);
 }
 
 // The side of each kink of the surface coverage on which the abundances y lie, one bit
@@ -1006,13 +1021,10 @@ template <class Model>
 unsigned coverage_side(const Context<Model>& c,
                        const std::array<double, Model::N_sp>& y, double T_gr) {
   if constexpr (Model::has_uv_shield) {
-    using Sp = typename Model::Sp;
-    const double rho = c.nH * c.p->mass_factor_per_h_nucleus * phys::m_p;
-    const double n_s = surface_site_density(
-        c.nH, grain_cross_section(c.p->Z_metal, rho, T_gr));
-    return (y[Sp::H2O_p] * c.nH < n_s ? 1u : 0u) |
-           (y[Sp::H2_p] * c.nH < n_s ? 2u : 0u) |
-           ((y[Sp::H_c] + y[Sp::D_c]) * c.nH < n_s ? 4u : 0u);
+    const std::array<double, 3> q = coverage_abundances<Model>(y);
+    const double n_s = monolayer_density<Model>(c, T_gr);
+    return (q[0] * c.nH < n_s ? 1u : 0u) | (q[1] * c.nH < n_s ? 2u : 0u) |
+           (q[2] * c.nH < n_s ? 4u : 0u);
   } else {
     (void)c;
     (void)y;
@@ -1122,9 +1134,27 @@ void evaluate(const Context<Model>& c, const std::array<double, Model::N_sp>& y,
 // on an H2-covered one, so the desorption rate grows faster than linearly in the
 // physisorbed H2; without its share the Newton step for that species can overshoot by
 // a factor of two and oscillate. This adds to J, for each of those species j, the change
-// of the rates at fixed y when y_j moves the coefficients alone: a forward difference
-// of the coefficients with the step of the energy row's abundance columns. A reaction
-// whose coefficient does not change contributes exactly zero.
+// of the rates at fixed y when y_j moves the coefficients alone: a difference of the
+// coefficients with the step of the energy row's abundance columns. The coefficients
+// read H(c) and D(c) only through their sum, so one difference in the sum gives both
+// columns. A reaction whose coefficient does not change contributes exactly zero.
+// The difference is a forward one, except where its step would cross a coverage kink
+// (coverage_side) from below. A difference across the kink mixes the slopes of the two
+// sides, and a solve can then fail near a root that lies closer below the kink than the
+// step, as where cosmic-ray desorption of H2O(p) balances H2(p) + OH(p) -> H2O(p) at a
+// relative distance of 1e-8 (tests/coverage_kink_root.cc). There the second point is
+// the farther one of
+//   - a full step backward, or 0 if the abundance is smaller than the step;
+//   - the kink itself, where the coefficients have the limit of the lower side.
+// Both lie on the side of y at abundances >= 0, and the farther one is at least a full
+// step or half a monolayer away. From the kink on, the forward step stays above it.
+// Not covered: where one monolayer is less than about the smallest step (kFdYRel *
+// kFdYFloor = 1e-19 per H nucleus: hardly any dust, or grains almost evaporated) the
+// difference spans a good part of the monolayer. It is then the mean slope of the lower
+// side, exact only for the coefficients linear in the coverage, as those in H(c) + D(c).
+// T_gr is held fixed here; the differences in T and in the continuum species
+// (add_continuum_jacobian) move n_s through T_gr where the grains evaporate, and can
+// still cross a kink.
 template <class Model>
 void add_coverage_jacobian(const Context<Model>& c,
                            const std::array<double, Model::N_sp>& y, double T,
@@ -1134,20 +1164,31 @@ void add_coverage_jacobian(const Context<Model>& c,
   if constexpr (Model::has_uv_shield) {
     using Sp = typename Model::Sp;
     constexpr int N = Model::N_sp;
-    // compute_rhs writes r and var whole; k1 is set from k for each species
+    // compute_rhs writes r and var whole; k1 is set from k for each difference
     std::array<double, N> r0, r1;
     std::array<double, 2 * Model::N_react> var, k1;
     compute_rhs<Model>(k, c.nH, y, *c.tbl, r0, var);
-    const int cover[] = {Sp::H2_p, Sp::H2O_p, Sp::H_c, Sp::D_c};
-    for (int j : cover) {
-      const double dy = kFdYRel * std::max(std::abs(y[j]), kFdYFloor);
-      std::array<double, N> y1 = y;
-      y1[j] += dy;
+    const std::array<double, 3> q = coverage_abundances<Model>(y);
+    const double n_s = monolayer_density<Model>(c, T_gr);
+    // of each entry of q, the species it holds
+    const int species[3][2] = {{Sp::H2O_p, -1}, {Sp::H2_p, -1}, {Sp::H_c, Sp::D_c}};
+    for (int m = 0; m < 3; ++m) {
+      double dq = kFdYRel * std::max(std::abs(q[m]), kFdYFloor);
+      if (q[m] * c.nH < n_s && (q[m] + dq) * c.nH >= n_s) {
+        const double up = n_s / c.nH - q[m], down = std::min(dq, q[m]);
+        dq = up > down ? up : -down;
+      }
+      std::array<double, 3> q1 = q;
+      q1[m] += dq;
       k1 = k;
-      coverage_rates<Model>(c, y1, T, T_gr, k1);
+      coverage_rates<Model>(c, q1, T, T_gr, k1);
       if (k1 == k) continue;
       compute_rhs<Model>(k1, c.nH, y, *c.tbl, r1, var);
-      for (int i = 0; i < N; ++i) J[i * N + j] += (r1[i] - r0[i]) / dy;
+      for (int i = 0; i < N; ++i) {
+        const double slope = (r1[i] - r0[i]) / dq;
+        for (int j : species[m])
+          if (j >= 0) J[i * N + j] += slope;
+      }
     }
   } else {
     (void)c;
@@ -1363,6 +1404,9 @@ struct StepResult {
   // The coupled Newton ended with a factorised matrix in the caller's LU workspace
   // (StepGuess): a following step of the same width may start from it.
   bool lu_valid = false;
+  // saha_step failed (ok false) and its search asked for a temperature at which the Saha
+  // composition was not found (saha_at): a shorter step need not help, the network does.
+  bool no_saha_state = false;
 };
 
 // What a step may start from instead of its start state, all of it optional: an
@@ -1977,49 +2021,67 @@ StepResult<Model> saha_step(
   // The Saha totals are those of the start state after the call's grain release over h.
   std::array<double, Model::N_sp> y_start = y0;
   if (release) apply_grain_release_to_start<Model>(*release, h, y_start);
+  bool no_state = false;
   auto at = [&](const Context<Model>& c, double T,
                 std::array<double, Model::N_sp>& y) {
-    return saha_at<Model>(c.nH, T, p, tbl, y_start, y);
+    const bool found = saha_at<Model>(c.nH, T, p, tbl, y_start, y);
+    no_state = no_state || !found;
+    return found;
   };
   StepResult<Model> s =
       bracketed_T_step<Model>(nH, y0, T0, h, p, shield, es0, tbl, tol, at,
                               cache, release, false, T_seed);
   if (s.ok && crosses_T_rad(T0, s.T, p.T_rad)) {  // see the header: across T_rad
     const int newton = s.newton;
+    no_state = false;
     // A failed re-solve is returned as failed: the mean's end state lies across T_rad.
     s = bracketed_T_step<Model>(nH, y0, T0, h, p, shield, es0, tbl, tol, at,
                                 cache, release, false, T_seed, true);
     s.newton += newton;
     s.rad_resolved = true;
   }
+  s.no_saha_state = !s.ok && no_state;
   return s;
 }
 
-// Whether a step from (y0, T0) is taken in the Saha regime: above saha_threshold_nH when
-// use_saha, and -- with non-thermal ionisation -- only where saha_nonthermal_shift at the
-// Saha state of T0 is within saha_nonthermal_tol.
+// Lowest temperature [K] at which a step may start in the Saha regime. There H2 begins to
+// dissociate, and above 1e18 cm^-3 the network reaches the Saha state within a free-fall
+// time; in colder gas it does not (CO stays, where the Saha state has CH4).
+inline constexpr double kSahaMinT = 2000.0;
+
+// Whether a step from (y0, T0) is taken in the Saha regime: above saha_threshold_nH and
+// kSahaMinT when use_saha, and -- with non-thermal ionisation -- only where
+// saha_nonthermal_shift at the Saha state of T0 is within saha_nonthermal_tol.
+// *no_state: that state was not found.
+// Without non-thermal ionisation the state is not computed here: saha_step finds out
+// (StepResult::no_saha_state).
 template <class Model>
 bool saha_regime(double nH, const std::array<double, Model::N_sp>& y0,
                  double T0, const ChemParams& p,
                  const ReactionTable<Model::N_sp, Model::N_react>& tbl,
                  const std::array<double, 2 * Model::N_react>& var,
-                 double* shift, const ChemShielding& shield) {
+                 double* shift, bool* no_state, const ChemShielding& shield) {
   *shift = -1.0;
-  if (!(p.use_saha && nH > p.saha_threshold_nH)) return false;
+  *no_state = false;
+  if (!(p.use_saha && nH > p.saha_threshold_nH && T0 >= kSahaMinT)) return false;
   const bool nonthermal = (p.zeta > 0.0) || (p.zeta_X > 0.0);
   if (!nonthermal) return true;
   if (!(p.saha_nonthermal_tol > 0.0)) return false;
   std::array<double, Model::N_sp> yS{};
-  if (!saha_at<Model>(nH, T0, p, tbl, y0, yS)) return false;
+  if (!saha_at<Model>(nH, T0, p, tbl, y0, yS)) {
+    *no_state = true;
+    return false;
+  }
   if (uses_grain_continuum<Model>(p)) {
     Radiative rad;
     continuum_at<Model>(yS, nH, T0, p, shield, rad);
     ChemParams at_saha = p;
     at_saha.T_gr_K = rad.T_gr;
     *shift = saha_nonthermal_shift<Model>(nH, T0, yS, tbl, at_saha, var,
-                                          &rad.photons);
+                                          shield.cnt_column, &rad.photons);
   } else {
-    *shift = saha_nonthermal_shift<Model>(nH, T0, yS, tbl, p, var);
+    *shift = saha_nonthermal_shift<Model>(nH, T0, yS, tbl, p, var,
+                                          shield.cnt_column);
   }
   return *shift <= p.saha_nonthermal_tol;
 }

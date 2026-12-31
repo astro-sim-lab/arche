@@ -69,8 +69,8 @@ bool saha_lu_solve(std::array<double, N * N>& A, std::array<double, N>& b,
 // a true return (unspecified otherwise). Inactive entries are held fixed.
 // residual(y, f): the balances at the linear abundances y (N of each; the rows of
 // inactive unknowns are ignored). Convergence: sum over active j of |f_j / y_j| <=
-// tol, or a step that moves no active
-// unknown by more than 1e-12 relative, which is where an iteration sits once a
+// tol, or a Newton step (not one halved because its residual was not finite) that moves
+// no active unknown by more than 1e-12 relative, which is where an iteration sits once a
 // balance's rounding floor exceeds tol * y_j (an H balance with y_H << 1).
 template <int N, class Residual>
 bool saha_newton_log(std::array<double, N>& x,
@@ -129,6 +129,9 @@ bool saha_newton_log(std::array<double, N>& x,
     if (big > kMaxStep)
       for (int k = 0; k < m; ++k) d[k] *= kMaxStep / big;
 
+    double moved = 0.0;
+    for (int k = 0; k < m; ++k) moved = std::max(moved, std::abs(d[k]));
+
     std::array<double, N> un = u, fn{};
     bool ok = false;
     for (int h = 0; h < 40 && !ok; ++h) {
@@ -140,8 +143,6 @@ bool saha_newton_log(std::array<double, N>& x,
     if (!ok) return false;
     u = un;
     f = fn;
-    double moved = 0.0;
-    for (int k = 0; k < m; ++k) moved = std::max(moved, std::abs(d[k]));
     if (moved <= kSettled) {
       x = to_y(u);
       return true;
