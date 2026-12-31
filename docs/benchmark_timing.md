@@ -26,7 +26,7 @@ record of one measurement rather than a procedure to reproduce:
 
 | Item | Value |
 |---|---|
-| Code | ARCHE 2.1.0 before its last two speed-ups, "Temperature root in the Saha regime" and "Cost of the gas continuum opacity" in the [release notes](release_notes.md) |
+| Code | ARCHE 2.1.0 before its last two speed-ups, "Temperature root in the Saha regime" and "Cost of the gas continuum opacity", and before the corrections after its first publication ([release notes](release_notes.md)) |
 | Compiler | GCC 13.3, `CMAKE_BUILD_TYPE=Release` (`-march=native`) |
 | Runs | 20 collapses (prim and metal, full and minimal), one at a time, once each, each bound to one performance core |
 | Machine | Intel Core i9-13900 (performance core up to 5.6 GHz), Ubuntu 24.04 |

@@ -25,8 +25,7 @@ collapses, each to nₕ = 10²³ cm⁻³:
 | network | reduced (`arche_collapse_prim_minimal`) / full (`prim_collapse`) |
 
 The model choices are the defaults (see
-[`docs/parameters.md`](../../docs/parameters.md)). For the H₂ formation heating of
-ARCHE 2.0.1, uncomment the line `PRIM_H2HEAT_NCR=omukai2000` in `run_prim.sh`.
+[`docs/parameters.md`](../../docs/parameters.md)).
 
 ## Usage
 

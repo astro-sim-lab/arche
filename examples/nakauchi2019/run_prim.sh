@@ -41,9 +41,7 @@ fi
 
 mkdir -p "${OUT}"
 export PRIM_XNH_STOP=1e23 PRIM_OUTPUT_STRIDE=20 PRIM_OUTDIR="${OUT}"
-# The model choices are the defaults (docs/parameters.md).  For the H2 formation
-# heating of 2.0.1, uncomment:
-# export PRIM_H2HEAT_NCR=omukai2000
+# The model choices are the defaults (docs/parameters.md).
 
 run_one() {
   local zeta="$1" net="$2" bin

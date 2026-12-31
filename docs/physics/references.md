@@ -40,6 +40,7 @@ DOI is marked so, with its ADS bibcode or the kind of publication.
 | Black J. H., 1981, MNRAS, 197, 553 | [10.1093/mnras/197.3.553](https://doi.org/10.1093/mnras/197.3.553) | 6 |
 | Bocherel P., Herbert L. B., Rowe B. R., Sims I. R., Smith I. W. M., Travers D., 1996, J. Phys. Chem., 100, 3063 | [10.1021/jp952628f](https://doi.org/10.1021/jp952628f) | 4 |
 | Borysow A., Jorgensen U. G., Zheng C., 1997, A&A, 324, 185 | no DOI; ADS 1997A&A...324..185B | 6 |
+| Borysow A., Jorgensen U. G., Fu Y., 2001, J. Quant. Spectrosc. Radiat. Transf., 68, 235 | [10.1016/S0022-4073(00)00023-6](https://doi.org/10.1016/S0022-4073(00)00023-6) | 6 |
 | Bovino S., Tacconi M., Gianturco F. A., Galli D., Palla F., 2011, ApJ, 731, 107 (B11) | [10.1088/0004-637X/731/2/107](https://doi.org/10.1088/0004-637X/731/2/107) | 3, 4 |
 | Brownsword R. A., Sims I. R., Smith I. W. M., Stewart D. W. A., Canosa A., Rowe B. R., 1997, ApJ, 485, 195 | [10.1086/304402](https://doi.org/10.1086/304402) | 4 |
 | Burke J. R., Hollenbach D. J., 1983, ApJ, 265, 223 | [10.1086/160667](https://doi.org/10.1086/160667) | 6 |
@@ -193,6 +194,7 @@ DOI is marked so, with its ADS bibcode or the kind of publication.
 | Santos M., Noël C., Belmonte T., Alves L. L., 2014, J. Phys. D: Appl. Phys., 47, 265201 | [10.1088/0022-3727/47/26/265201](https://doi.org/10.1088/0022-3727/47/26/265201) | 9 |
 | Schultz D. R., Krstić P. S., Lee T. G., Raymond J. C., 2008, ApJ, 678, 950 | [10.1086/533579](https://doi.org/10.1086/533579) | 9 |
 | Schöier F. L., van der Tak F. F. S., van Dishoeck E. F., Black J. H., 2005, A&A, 432, 369 | [10.1051/0004-6361:20041729](https://doi.org/10.1051/0004-6361:20041729) | 6 |
+| Schwartz C., 1961, Phys. Rev., 124, 1468 | [10.1103/PhysRev.124.1468](https://doi.org/10.1103/PhysRev.124.1468) | 6 |
 | Scott G. B., Fairley D. A., Freeman C. G., McEwan M. J., Spanel P., Smith D., 1997, J. Chem. Phys., 106, 3982 | [10.1063/1.473116](https://doi.org/10.1063/1.473116) | 4 |
 | Semaniak J., Larson A., Le Padellec A., Stromholm C., Larsson M., Rosen S., Peverall R., Danared H., Djuric N., Dunn G. H., Datz S., 1998, ApJ, 498, 886 | [10.1086/305581](https://doi.org/10.1086/305581) | 4 |
 | Semenov D., Henning Th., Helling Ch., Ilgner M., Sedlmayr E., 2003, A&A, 410, 611 | [10.1051/0004-6361:20031279](https://doi.org/10.1051/0004-6361:20031279) | 5, 6 |

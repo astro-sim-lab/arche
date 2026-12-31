@@ -148,7 +148,7 @@ Table 2.1: how each part of $`A`$ is computed.
 |---|---|
 | $`J_{ij}`$, reactions | analytic derivative of the mass-action terms at fixed rate coefficients (`compute_jacobian`) |
 | $`J_{ij}`$, Lyman–Werner and grain-evaporation sinks | analytic |
-| $`J_{ij}`$, coefficients that read the coverage of the grains ($`j`$ = H₂(p), H₂O(p), H(c), D(c); `Nakauchi2021`) | forward difference of the coefficients |
+| $`J_{ij}`$, coefficients that read the coverage of the grains ($`j`$ = H₂(p), H₂O(p), H(c), D(c); `Nakauchi2021`) | one-sided difference of the coefficients, one for H₂(p), one for H₂O(p) and one for the sum H(c) + D(c), which gives both columns |
 | $`J_{ij}`$, coefficients that read the continuum ($`j`$ = H, H⁺, e⁻, H⁻, H₂, He; grain models with `abundances_tau`) | forward difference of the coefficients |
 | column of $`\tau`$, all rows | forward difference in $`T`$ of the whole residual |
 | energy row, species that enter the energy, the cooling or the heating | forward difference in $`y_j`$ at fixed rate coefficients |
@@ -163,10 +163,32 @@ The differences are
 \delta y_j = 10^{-7} \max(y_j, 10^{-12}) \quad (\texttt{kFdYRel}, \texttt{kFdYFloor}).
 ```
 
+For the coefficients that read the coverage of the grains, $`y_j`$ is the
+abundance of H₂(p), of H₂O(p), or the sum of H(c) and D(c), through which alone
+the coefficients read these two. A difference across a kink of §2.1.5 would mix the
+slopes of its two sides. Where $`y_j`$ is below a kink at $`s = n_\mathrm{s}/n_\mathrm{H}`$
+and $`y_j + \delta y_j \ge s`$, the second point is therefore
+$`\max(y_j - \delta y_j, 0)`$ or $`s`$ itself, whichever is farther from $`y_j`$. Both
+belong to the lower side, because the coefficients are continuous at the kink. At and
+above the kink the forward difference stays on the upper side.
+
+Two cases remain. Where $`s`$ is less than about the smallest step, $`10^{-19}`$
+(hardly any dust, or grains almost evaporated), the difference spans a good part of the
+monolayer. It then gives the mean slope of the lower side, which is exact only for
+coefficients linear in the coverage. And $`n_\mathrm{s}`$ depends on the grain temperature
+where the grains evaporate, so the differences in $`T`$ and in the continuum species can
+still cross a kink.
+
 The rate coefficients also depend on the abundances through the mixing of the
 low-density and the LTE limits and through the mean molecular weight. These
-derivatives are left out. $`F`$ itself is always evaluated in full, so an
-approximate matrix changes the number of iterations but not the solution.
+derivatives are left out.
+
+$`F`$ itself is always evaluated in full, so the matrix does not enter the equations
+that are solved or the criteria of §2.1.4 and §2.1.5. It does enter the corrections.
+An iteration ends at a finite distance from the root, so another matrix can change the
+accepted values, the number of iterations, whether an attempt
+fails, and with it the sequence of steps. (RODAS3, §5.1.2, uses the matrix in its
+equations, but only in models without grains.)
 
 ### 2.2.2 Limits and constants
 

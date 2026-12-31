@@ -18,7 +18,7 @@ n_H = 0.1 to 10²¹ cm⁻³, where runs of 2.1.0 stop by default:
 
 | Gas | Conditions | log₁₀ T(2.1.0) − log₁₀ T(2.0.1) | n_H [cm⁻³] | Main cause |
 |---|---|---|---|---|
-| Primordial | z = 20 | −0.08 | 10²¹ | one-sided columns |
+| Primordial | z = 20 | −0.09 | 10²¹ | one-sided columns |
 | Primordial | ζ₀ = 10⁻¹⁷ s⁻¹, f_ret = 3, z = 0 | +0.1 | 3 × 10¹ | HD cooling |
 | Primordial | z = 20, f_ret = 0.35 (0.1 from 10⁹ cm⁻³) | +0.1 | 4 × 10¹¹ | excited hydrogen |
 | Primordial | z = 20, J_LW21 = 10³ | +1 | 10⁴ | excited hydrogen |
@@ -32,7 +32,7 @@ n_H = 0.1 to 10²¹ cm⁻³, where runs of 2.1.0 stop by default:
 ζ₀ = 0, J_LW21 = 0 and f_ret = 1 where not given. Up to 10²³ cm⁻³ only the first row
 changes (−0.2 at 10²³ cm⁻³). In primordial gas (z = 20, flat
 spectrum) the J_LW21 above which H₂ does not cool the gas falls from ~2 × 10³ to
-~9 × 10².
+~6.5 × 10².
 
 The entries below give the size of each change alone, so they do not add up to the table.
 
@@ -63,6 +63,11 @@ The entries below give the size of each change alone, so they do not add up to t
 
 ### Known limitations
 
+- The minimal networks are not reliable in a Lyman–Werner field: they omit reactions that
+  matter there, among them the collisional ionization of H, and H₂ cooling starts at another
+  density or J_LW21. log₁₀ T then differs from that of the full networks by up to ~1 in
+  primordial gas (z = 20, J_LW21 = 30–600) and ~2 at Z = 10⁻³ Z☉ (J_LW21 ≥ 10²) without cosmic
+  rays, and by up to ~0.1 and ~1 at ζ₀ = 10⁻¹⁷ s⁻¹. Use the full networks for J_LW21 > 0.
 - The metal models still take the gas continuum from a table for LTE abundances;
   `METAL_CONT_EMISSION=abundances_tau` uses the abundances of the cell.
 - Fast-math is not supported in host code that includes the kernel headers: the results
@@ -70,6 +75,107 @@ The entries below give the size of each change alone, so they do not add up to t
   The headers warn, except for `icx` with `-fp-model=precise -ffinite-math-only`, which
   also removes the NaN and Inf checks
   ([host flags](getting_started.md#floating-point-flags-of-the-host--ffast-math-icx)).
+
+### Corrections after the first publication
+
+2.1.0 was corrected after its first publication, with the same version number. A copy without
+`saha_unsolved_attempts` in `src/include/core/state.h` is an earlier one: update it and
+rebuild C++ hosts (`SolveStatus` has a new last field; the C API does not change). The results
+change most with J_LW21 > 0.
+
+The corrections are the exponent of the H₂ self-shielding ("H₂ self-shielding" below) and the
+entries of this section. Each entry gives the size of its change alone, from the 2.1.0
+before it.
+
+#### Reverse rates of the deuterium rows with the populations of the excited levels
+
+- The reverses of HD⁺ + e → H + D, D⁺ + D⁻ → 2D, H⁺ + D⁻ → H + D and D⁺ + H⁻ → D + H (rows 62,
+  64, 65 and 82) carry the weights of their hydrogen counterparts (rows 15 and 17, "Reverse
+  rates with the populations of excited hydrogen" below). They still assumed LTE
+  populations, which in a Lyman–Werner field ionized low-density hydrogen through deuterium
+  ([physics, Chapter 3 §3.1.2](physics/03_primordial_network.md#312-detailed-balance)).
+- In the full networks H₂ cooling fails at lower J_LW21 or starts at higher density. J_crit of
+  primordial gas (z = 20, flat spectrum) falls by ~25 %, to J_LW21 ~ 650, and by less than 1 %
+  at ζ₀ = 10⁻¹⁶ s⁻¹. Near the onset of cooling log₁₀ T at the same n_H rises by up to ~1
+  (primordial, J_LW21 = 10²–8 × 10²; Z = 10⁻³ Z☉, J_LW21 = 10²–10⁵) without cosmic rays and by
+  up to ~0.6 at ζ₀ = 10⁻¹⁷ s⁻¹ (Z = 10⁻³ Z☉, J_LW21 = 10⁵, n_H ~ 10⁵ cm⁻³). Without a field T
+  changes by less than 10⁻⁵. The minimal networks do not have these rows.
+
+#### H⁻ free–free and H₂ collision-induced emission
+
+- The thin emission at the cell's abundances (`abundances`, `abundances_tau`) of H⁻
+  free–free, H₂–H₂ and H₂–He is taken from the Planck means of their absorption (John 1988;
+  HITRAN CIA). The H⁻ free–free fit used before counted the stimulated emission twice; the
+  emission rises by a factor of ~1.6 above 1000 K. The collision-induced fits did not match
+  the absorption: at 700–3500 K the H₂–He emission rises and the H₂–H₂ emission falls by up
+  to ~30 % each, and by more above.
+- Outside the 1400–10 080 K of John's fit the H⁻ free–free absorption is continued by the
+  scaling of a constant e–H cross section below and by the polynomial itself above
+  (`docs/physics/06_cooling_heating.md` §6.1.7). The old continuation was too large by a
+  factor of ~3000 at 100 K.
+- Primordial gas in a Lyman–Werner field turns to H₂ cooling more easily. J_crit rises by less
+  than 0.2 % without cosmic rays and by ~10 % at ζ₀ = 10⁻¹⁵ s⁻¹ (f_ret = 1); the stronger
+  field above which slow collapses (f_ret = 3–10, J_LW21 ~ 10⁵–10⁷) turn to H₂ cooling below
+  n_H = 10⁹ cm⁻³ falls by ~10 %. Near these fields log₁₀ T at the same n_H falls by up to ~1
+  (n_H ≳ 10⁴ cm⁻³). Elsewhere it changes by up to ~0.2, and without a field by up to ~0.03,
+  y(e⁻) by a factor of up to ~10 (n_H ~ 10¹⁸ cm⁻³). The metal models keep their results with
+  their default `lte_table` (full network: up to rounding, at most ~1e-6 in log₁₀ T, on builds
+  with fused multiply-add).
+
+#### Cosmic-ray desorption from grains (full metal model)
+
+- In `Nakauchi2021` the 21 cosmic-ray desorption rows (surface rows 131–151) used the rate
+  coefficient of the row three numbers lower, in all versions from 0.1.0 on; each row
+  now uses its own ([Table 5.1](physics/05_grains.md#52-implementation-reaction-tables)).
+- In one-zone collapses log₁₀ T at the same n_H changes by up to ~0.1 (Z ≥ 10⁻² Z☉,
+  f_ret = 10, n_H ~ 10²–10⁴ cm⁻³) and y(HCO(p)) by up to a factor of ~10 (Z = 10⁻⁴ Z☉,
+  n_H ~ 4×10⁷ cm⁻³). The minimal and the primordial networks do not change.
+
+#### Photo reverses on the column of the continuum cooling
+
+- The photoionization, photodetachment and photodissociation by the continuum of the cell
+  (the reverses of the photon-emitting reactions) take their optical depth on
+  `ChemShielding::cnt_column`, as the cooling and the grain temperature do; they used
+  ρλ_J/2 whatever the host passed. With `cnt_column = 0` they are now 0.
+- Output changes for hosts that pass another column: with 10 × ρλ_J/2, y(e⁻) falls by up to
+  a factor of ~20 and log₁₀ T by ~0.07 (primordial gas, z = 20, f_ret = 0.1,
+  n_H ~ 10¹⁵ cm⁻³). The collapse applications pass ρλ_J/2: log₁₀ T changes by at most
+  ~2e-4 (minimal metal network, Z = 10⁻⁵ Z☉, n_H ~ 10¹¹ cm⁻³).
+
+#### Li²⁺ recombination and the charge of HOCO⁺
+
+- Li²⁺ + e⁻ → Li⁺ + γ (row 121; metal row 821) is the sum of the radiative and dielectronic
+  recombination of Lepp et al. (2002). The radiative term was missing, and the
+  dielectronic term had exp(−T/9.23e5 K) in place of exp(−9.23e5 K/T): the rate was too
+  high by a factor of ~1000 at 1000 K and ~90 at 10⁵ K, and ~20 times too low at 3×10⁶ K.
+- The charge balance of the Saha composition of the full metal network counts HOCO⁺.
+- In one-zone collapses of the full networks log₁₀ T changes by at most ~3e-5 (Z = 10⁻⁵ Z☉,
+  n_H ~ 10¹¹ cm⁻³, where a grain component evaporates) and the abundances by up to
+  ~0.01 dex (H at Z = Z☉, n_H ~ 2×10¹⁴ cm⁻³). The minimal networks do not change.
+
+#### Saha regime only from 2000 K
+
+- The Saha regime now also requires T ≥ 2000 K, where H₂ begins to dissociate. Before,
+  it was used at every temperature above the threshold density (n_H > 10¹⁸ cm⁻³). In
+  colder gas its assumption of equilibrium does not hold, and calls could end with
+  `solver_failed` because the composition was not found. Such gas is now solved by the
+  network ([Physics, §8.2.1](physics/08_saha_equilibrium.md#821-choice-of-regime)).
+- Collapses that pass 10¹⁸ cm⁻³ below 2000 K (`f_ret` = 10 at Z ≤ 10⁻⁵ Z☉) change by
+  ~2×10⁻⁷ in T. Their CO, H₂O and other C and O species change by up to order unity from
+  there to ~2000 K. The others do not change.
+- From 2000 K on, a step whose Saha composition is not found is also taken by the network;
+  `SolveStatus::saha_unsolved_attempts` (C++ only) counts these attempts.
+- The solver no longer returns a composition with wrong element totals at the limits of
+  double precision (seen in the full primordial network at 144 K, n_H ~ 3×10²¹ cm⁻³).
+- C++ hosts must be rebuilt (`SolveStatus` has a new last field). The C API does not change.
+
+#### Newton matrix next to one monolayer of ice (full metal model)
+
+- The differences that give the coverage part of the Jacobian no longer cross the kink of
+  the coverage at one monolayer from below. Steps failed where the water ice is in balance
+  just below one monolayer, and a call could need hundreds of sub-steps. The equations and
+  the acceptance criteria are the same; log₁₀ T changes by less than 1e-7
+  ([Numerics, §2.2.1](numerics/02_newton_and_linear.md#221-entries-of-the-newton-matrix)).
 
 ### Default models and results
 
@@ -93,12 +199,12 @@ The entries below give the size of each change alone, so they do not add up to t
   - with a strong Lyman–Werner field it is warmer by up to ~2 dex (Z = 10⁻³ Z☉,
     J_LW21 ≥ 10³): it now stays at several 10³ K until H₂ cooling sets in;
   - with ζ₀ = 10⁻¹⁵ s⁻¹ it is warmer by up to ~1 dex at n_H ~ 0.1 cm⁻³ (Z ≥ 10⁻² Z☉),
-    and colder by up to ~1 dex at n_H ~ 1–10 cm⁻³ (Z = 10⁻⁵–10⁻⁴ Z☉);
+    and colder by up to ~1 dex at n_H ~ 1–10 cm⁻³ (Z = 10⁻⁵–10⁻⁴ Z☉) and ~1.4 dex at
+    ~1–10³ cm⁻³ (Z = 10⁻⁶ Z☉), from the photon reverse field;
   - primordial gas changes by ≲ 0.001 dex with ζ₀ = 0 and is warmer by up to ~0.2 dex
     with ζ₀ = 10⁻¹⁵ s⁻¹ (`cascade`).
 - The earlier defaults stay selectable: `COMMON_H2HEAT_NCR=omukai2000`,
-  `METAL_GRAIN_BALANCE=tgas_field`, `METAL_PHOTO_REVERSE_FIELD=tgas` (listed
-  together in `params/default.conf`).  They restore these three choices of 2.0.1; the
+  `METAL_GRAIN_BALANCE=tgas_field`, `METAL_PHOTO_REVERSE_FIELD=tgas`.  They restore these three choices of 2.0.1; the
   other changes of this release still apply.
 - A default run now writes the root attributes `h2heat_ncr`, `h2heat_cascade`
   and, for the metal models, `grain_balance` and `photo_reverse_field`.
@@ -128,8 +234,7 @@ The entries below give the size of each change alone, so they do not add up to t
   and [Chapter 7 §7.1.1–§7.1.4](physics/07_external_irradiation.md).
 - Library: `ChemShielding::Nc_*` and `cnt_column` (C ABI: `ArcheChemShielding`)
   are one-sided columns, taken as given by every process. A host that passed the
-  columns over its full shielding length must now pass half of them. The rate kernel computes the photon factor
-  of the photo reverses from ρ λ_J/2 for every host. `prim_chem` and
+  columns over its full shielding length must now pass half of them. `prim_chem` and
   `metal_chem` pass one-sided columns too.
 - Output:
   - With a Lyman–Werner field H₂ cooling starts at higher density, by ~0.2–0.6 dex in
@@ -183,8 +288,9 @@ The entries below give the size of each change alone, so they do not add up to t
   `lte_table`, which refuse `smooth`), `smooth` or `step`; `step` gives the
   earlier results bit for bit.
 - Emission and depth from the cell's abundances: the optically thin
-  emissivities of Matsukoba et al. (2019, App. A.1; H free–bound, H⁻ free–bound
-  and free–free, H free–free, H₂–H₂ and H₂–He collision-induced) and
+  emission of six processes (H free–bound, H⁻ free–bound and H free–free from Matsukoba et
+  al. 2019, App. A.1; H⁻ free–free, H₂–H₂ and H₂–He collision-induced from the Planck means
+  of their absorption) and
   τ_cont = (κ_P κ_R)^½ × column from the Planck and Rosseland means at the
   cell's abundances (their App. A.2; `cooling/gas_opacity.h`), which also set
   the H₂/HD line attenuation and the photon reverses. New
@@ -299,7 +405,8 @@ The entries below give the size of each change alone, so they do not add up to t
   (row 36) are weighted by the populations of the H levels n ≤ 5, solved in local
   statistical equilibrium (collisions, radiative transitions, the external field and line
   escape). They assumed LTE populations, which in low-density gas made too many electrons
-  and too much H₂. The weights tend to 1 in LTE. All models with these rows; no option
+  and too much H₂. Their deuterium counterparts carry the same weights ("Corrections after
+  the first publication" above). The weights tend to 1 in LTE. All models with these rows; no option
   keeps the earlier form. See
   [physics, Chapter 3 §3.1.2](physics/03_primordial_network.md#312-detailed-balance).
 - Output: primordial gas in a strong Lyman–Werner field that H₂ does not cool stays at
@@ -343,10 +450,8 @@ The entries below give the size of each change alone, so they do not add up to t
   J_LW21 = 10³). J_crit of the primordial track (z = 20, flat spectrum) rises by
   ~0.2 dex, from J_LW21 ~ 500 to ~900. With J_LW21 = 0 T changes by rounding at most
   (relative 1e-8).
-- This correction was added to 2.1.0 after its first publication, with the same version
-  number. A copy with `std::pow(10.0, -0.2856 * log10_nH)` in
-  `src/include/solve/integrator.h` is the earlier one: update it before runs with
-  J_LW21 > 0.
+- This correction was added after the first publication of 2.1.0 ("Corrections after the
+  first publication" above).
 
 #### Lyman–Werner cross-shielding (default change)
 
@@ -734,7 +839,7 @@ The entries below give the size of each change alone, so they do not add up to t
   `METAL_LRA_RATE=0` to reproduce those runs, as the
   `examples/nakauchi2021` scripts now do.
 - At zero unattenuated CR rate, the radionuclide contribution now triggers
-  the Saha nonthermal check. Collapses still switch to Saha at 10¹⁸ cm⁻³; above it T
+  the Saha nonthermal check. Collapses still switch to Saha at 10¹⁸ cm⁻³ (from 2000 K on); above it T
   and y(e⁻) change by ≲ 10⁻⁴ dex.
 - In `metal_collapse` (including the minimal network) and `metal_chem`,
   `METAL_SRA_RATE` and `METAL_LRA_RATE` override the corresponding default
@@ -1246,8 +1351,8 @@ The entries below give the size of each change alone, so they do not add up to t
 #### Example figures
 
 - The scripts and figures of `examples/nakauchi2019` and `examples/nakauchi2021` and the
-  Quick Start figures use the default model choices of this version. The scripts hold the
-  choices of 2.0.1 as commented lines.
+  Quick Start figures use the default model choices of this version. The scripts of
+  `nakauchi2021` hold the choices of the paper as commented lines.
 
 #### Continuous integration
 

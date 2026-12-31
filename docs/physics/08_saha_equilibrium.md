@@ -2,13 +2,13 @@
 
 # 8. Saha equilibrium
 
-Above a threshold density $`n_\mathrm{Saha}`$, the kinetic network is replaced
-by chemical equilibrium. The gas-phase composition is then the Saha state
-$`y^\mathrm{S}(T)`$, fixed by the temperature, the density and the element
-budgets, and the step solves the energy equation for $`T`$ alone. Below the
-threshold, the gas-phase reactions are reversed by detailed balance (Chapter 3,
-§3.1.2; Nakauchi, Omukai & Susa 2019, hereafter N19; 2021, hereafter N21, §2),
-except the reverse rates replaced in Chapter 3, §3.2.2.
+Above a threshold density $`n_\mathrm{Saha}`$, and from 2000 K on, the kinetic
+network is replaced by chemical equilibrium. The gas-phase composition is then
+the Saha state $`y^\mathrm{S}(T)`$, fixed by the temperature, the density and the
+element budgets, and the step solves the energy equation for $`T`$ alone. Elsewhere
+the gas-phase reactions are reversed by detailed balance (Chapter 3, §3.1.2;
+Nakauchi, Omukai & Susa 2019, hereafter N19; 2021, hereafter N21, §2), except the
+reverse rates replaced in Chapter 3, §3.2.2.
 
 The default threshold is $`n_\mathrm{Saha} = 10^{18}`$ cm⁻³. With non-thermal ionization (cosmic rays or X-rays) the Saha regime is used
 only where that ionization moves the electron abundance of the Saha state by
@@ -133,12 +133,26 @@ A step is taken in the Saha regime when
 1. `use_saha` is true (the default), and
 2. $`n_\mathrm{H} >`$ `saha_threshold_nH` $`= n_\mathrm{Saha}`$ (default
    $`10^{18}`$ cm⁻³), and
-3. there is no non-thermal ionization ($`\zeta_\mathrm{CR} = \zeta_\mathrm{X} = 0`$),
+3. $`T \ge 2000`$ K, and
+4. there is no non-thermal ionization ($`\zeta_\mathrm{CR} = \zeta_\mathrm{X} = 0`$),
    or the shift $`\delta_\mathrm{e}`$ of §8.2.2 at the start of the step is at
-   most `saha_nonthermal_tol` (default $`10^{-3}`$; 0 means never). Where the
-   Saha state at $`T^0`$ cannot be computed, the network is used.
+   most `saha_nonthermal_tol` (default $`10^{-3}`$; 0 means never).
 
 The choice is made at the start of every attempted step from $`(y^0, T^0)`$.
+
+The Saha state assumes that the reactions reach equilibrium within the step
+(approximation). A collapsing cloud is hot at these densities: it heats up nearly
+adiabatically until H₂ begins to dissociate near 2000 K, and the reactions are then
+fast. Density alone does not ensure this. Colder gas of the same density, for example
+in a disk, keeps its CO for longer than a free-fall time, while the Saha state turns
+it into CH₄. Condition 3 leaves such gas to the network. The value is a constant of
+the code (`kSahaMinT`).
+
+Where the Saha state cannot be computed (§8.2.4), the network is used: for that
+step if the test of condition 4 finds this at $`T^0`$, and for the rest of the call
+if a Saha step finds it. `SolveStatus::saha_unsolved_attempts` counts the attempts
+taken by the network for this reason.
+
 With `use_saha = false` the kinetic network is solved at every density. The
 Saha solvers contain approximations made for $`n_\mathrm{H} > 10^{18}`$ cm⁻³
 (the neutral He of `Nakauchi2019_Minimal`, §8.2.5), so a lower
@@ -221,8 +235,8 @@ $`y_\mathrm{H}`$. If it fails, it is repeated from a start that depends on $`T`$
 $`n_\mathrm{H}`$ and the budgets only: $`y_\mathrm{H}`$ from
 $`y_\mathrm{H} + 2 n_\mathrm{H} y_\mathrm{H}^2 / (K_7 K_8) = y_{\mathrm{H,tot}}`$,
 $`y_\mathrm{e}`$ from the main positive ions, and $`y_\mathrm{C}`$ and
-$`y_\mathrm{O}`$ at their budgets. If both fail, the step is refused and
-shortened.
+$`y_\mathrm{O}`$ at their budgets. If both fail, the step is taken by the network
+(§8.2.1).
 
 ### 8.2.5 Metal and minimal networks
 

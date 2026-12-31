@@ -28,7 +28,7 @@ For setup and full usage details, see:
 - `docs/physics/README.md` (physical model and its sources; Ohmic and ambipolar diffusivities in `docs/physics/09_magnetic_diffusivity.md`)
 - `docs/numerics/README.md` (numerical methods and their sources: time integration, Newton iteration, linear systems, conservation)
 - `integration/README.md` (using ARCHE as a library)
-- `docs/release_notes.md` (changes between releases, updating from 2.0.1 and 1.x)
+- `docs/release_notes.md` (changes between releases)
 - `tests/collapse/README.md` (collapse tests run on pull requests that change the code, data, build or tests, and locally with `tools/ci/run_local.sh`)
 - `tests/ff_gamma/README.md` (tests of the gamma-dependent collapse factor, run with the collapse tests, and locally with `tools/ci/run_ff_gamma.sh`)
 - `tests/api/README.md` (tests of the public C++ and C API of libarche, run with the collapse tests, and locally with `tools/ci/run_api.sh`)

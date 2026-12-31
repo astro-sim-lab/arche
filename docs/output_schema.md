@@ -188,7 +188,7 @@ This line shows how far the run stayed below the 0.5 dex limit.
 | `f_ret` | float64 | Free-fall retardation factor (1.0 = standard).  When a step-function table is used this is the **initial** (first row) value |
 | `f_ret_table` | string | *(optional)* Path to the f_ret step-function table file.  Present only when `PRIM_FRET_TABLE` was set |
 | `ff_collapse_mode` | string | *(optional)* `"gamma"` when `PRIM_FF_GAMMA=1`; absent otherwise |
-| `ff_gamma_source` | string | *(optional, `PRIM_FF_GAMMA=1` only)* `"adiabatic"` or `"effective"`, the γ in the collapse factor (`PRIM_FF_GAMMA_SOURCE`); absent in files of earlier versions, which means `adiabatic`.  With `effective` the file also holds the `ff_gamma_*` attributes and the datasets `t`, `t_eff`, `gamma_eff`, `f_gamma` ([parameters.md](parameters.md#gamma-dependent-collapse-factor-prim_ff_gamma-metal_ff_gamma)) |
+| `ff_gamma_source` | string | *(optional, `PRIM_FF_GAMMA=1` only)* `"adiabatic"` or `"effective"`, the γ in the collapse factor (`PRIM_FF_GAMMA_SOURCE`); a missing attribute means `adiabatic`.  With `effective` the file also holds the `ff_gamma_*` attributes and the datasets `t`, `t_eff`, `gamma_eff`, `f_gamma` ([parameters.md](parameters.md#gamma-dependent-collapse-factor-prim_ff_gamma-metal_ff_gamma)) |
 | `zred` | float64 | Cosmological redshift z (0.0 if not set) |
 | `T_rad` | float64 | CMB radiation temperature [K] = 2.725 × (1+z) |
 | `J_LW21` | float64 | Lyman-Werner intensity J₂₁ [10⁻²¹ erg/s/cm²/Hz/sr].  `0.0` = no LW field |
@@ -206,9 +206,9 @@ This line shows how far the run stayed below the 0.5 dex limit.
 | `Hm_photodetach` | float64 | *(optional)* H⁻ photodetachment factor F of `PRIM_LW_SPECTRUM` (k_H⁻ = 1.1e-10 J_LW21 F s⁻¹), with `lw_spectrum`; absent = 1 |
 | `lw_cross_shield` | string | *(optional)* `"none"` when `PRIM_LW_CROSS_SHIELD=none` (LW photodissociation shielded by the own column only); absent = `wg11` (H I and H₂ cross-shielding, [parameters.md](parameters.md)) |
 | `photo_reverse_levels` | string | *(optional)* `"lte"` when `PRIM_PHOTO_REVERSE_LEVELS=lte` (photon reverse of case-B recombination at LTE levels); absent = `populations` ([parameters.md](parameters.md)) |
-| `cont_emission` | string | `"abundances_tau"` (emission and depth at the cell's abundances, the default), `"abundances"` or `"lte_table"` (`PRIM_CONT_EMISSION`). Always written since the default change to `abundances_tau`; files from before carry it only for `abundances` (absent there = `lte_table`) |
-| `cont_escape` | string | `"smooth"` (β = 1/[(1 + τ)(1 + τ/10)], the default) or `"step"` (`PRIM_CONT_ESCAPE=step`). Always written since the default change to `smooth`; files from before carry it only for `smooth` (absent there = `step`) |
-| `hd_cooling` | string | HD cooling coefficient of the run, written for every choice: `"ncr"` (default; between the low-density limit and the LTE limit of Coppola et al. 2011, [parameters.md](parameters.md)) or `"lipovka2005"` (`PRIM_HD_COOLING=lipovka2005`, Lipovka et al. 2005 eq. 4 at every T). Absent = a file written before the option, which used `lipovka2005` |
+| `cont_emission` | string | `"abundances_tau"` (emission and depth at the cell's abundances, the default), `"abundances"` or `"lte_table"` (`PRIM_CONT_EMISSION`). Always written; a missing attribute means `lte_table` |
+| `cont_escape` | string | `"smooth"` (β = 1/[(1 + τ)(1 + τ/10)], the default) or `"step"` (`PRIM_CONT_ESCAPE=step`). Always written; a missing attribute means `step` |
+| `hd_cooling` | string | HD cooling coefficient of the run, written for every choice: `"ncr"` (default; between the low-density limit and the LTE limit of Coppola et al. 2011, [parameters.md](parameters.md)) or `"lipovka2005"` (`PRIM_HD_COOLING=lipovka2005`, Lipovka et al. 2005 eq. 4 at every T). A missing attribute means `lipovka2005` |
 | `dplus_h2_rate` | string | *(optional)* `"constant"` (1.6e-9 cm³ s⁻¹), `"langevin"` (2.1e-9) or `"faure2024"` (1.5e-9) when `PRIM_DPLUS_H2_RATE` chooses it; absent = `ga08`, the Glover & Abel (2008) No. 39 fit ([parameters.md](parameters.md)) |
 | `h2heat_cascade` | string | *(optional)* sub-options and the sha256 of the tables (`split=...; grain=...; ...; tables=<sha256>`) when `PRIM_H2HEAT_NCR=cascade` (the default); absent otherwise |
 | `network` | string | Full: `"zero_metal N_sp=23 N_react=140"`; minimal: `"zero_metal_minimal N_sp=15 N_react=33 (...)"` |
@@ -269,9 +269,9 @@ One row is written every `PRIM_OUTPUT_STRIDE` steps (default: 10).
 | `rho` | (N_rows,) | Mass density [g cm⁻³] |
 | `Lambda_net` | (N_rows,) | Net cooling Λ_line + Λ_cnt + Λ_ch − Γ_CR [erg g⁻¹ s⁻¹] |
 | `Lambda_line` | (N_rows,) | Total line cooling (H₂ + HD + Ly-α) |
-| `Lambda_cnt` | (N_rows,) | Continuum cooling (dust + H ff + H₂ CIA) |
+| `Lambda_cnt` | (N_rows,) | Continuum cooling; equal to `Lambda_gas` (no dust in this network) |
 | `Lambda_chem` | (N_rows,) | Chemical (endothermic) cooling |
-| `Lambda_gas` | (N_rows,) | Gas continuum subset (H ff + H₂ CIA) |
+| `Lambda_gas` | (N_rows,) | Gas continuum cooling: under `abundances` and `abundances_tau` H and H⁻ free–bound and free–free and H₂–H₂ and H₂–He collision-induced emission, under `lte_table` the tabulated mean opacity (docs/physics §6.1.7) |
 | `Lambda_Lya` | (N_rows,) | Lyman-alpha cooling |
 | `Lambda_H2` | (N_rows,) | H₂ line cooling |
 | `Lambda_HD` | (N_rows,) | HD line cooling |
@@ -326,7 +326,7 @@ Index 0 → H, index 1 → H₂, index 2 → e⁻, …
 | `f_ret` | float64 | Free-fall retardation factor.  When a step-function table is used this is the **initial** (first row) value |
 | `f_ret_table` | string | *(optional)* Path to the f_ret step-function table file.  Present only when `METAL_FRET_TABLE` was set |
 | `ff_collapse_mode` | string | *(optional)* `"gamma"` when `METAL_FF_GAMMA=1`; absent otherwise |
-| `ff_gamma_source` | string | *(optional, `METAL_FF_GAMMA=1` only)* `"adiabatic"` or `"effective"`, the γ in the collapse factor (`METAL_FF_GAMMA_SOURCE`); absent in files of earlier versions, which means `adiabatic`.  With `effective` the file also holds the `ff_gamma_*` attributes and the datasets `t`, `t_eff`, `gamma_eff`, `f_gamma` ([parameters.md](parameters.md#gamma-dependent-collapse-factor-prim_ff_gamma-metal_ff_gamma)) |
+| `ff_gamma_source` | string | *(optional, `METAL_FF_GAMMA=1` only)* `"adiabatic"` or `"effective"`, the γ in the collapse factor (`METAL_FF_GAMMA_SOURCE`); a missing attribute means `adiabatic`.  With `effective` the file also holds the `ff_gamma_*` attributes and the datasets `t`, `t_eff`, `gamma_eff`, `f_gamma` ([parameters.md](parameters.md#gamma-dependent-collapse-factor-prim_ff_gamma-metal_ff_gamma)) |
 | `zred` | float64 | Cosmological redshift z (0.0 if not set) |
 | `T_rad` | float64 | CMB radiation temperature [K] |
 | `J_LW21` | float64 | Lyman-Werner intensity J₂₁ [10⁻²¹ erg/s/cm²/Hz/sr].  `0.0` = no LW field |
@@ -340,13 +340,14 @@ Index 0 → H, index 1 → H₂, index 2 → e⁻, …
 | `mass_per_h` | string | *(optional)* `"composition (...)"` when `METAL_MASS_PER_H=composition`: m_H = m_p Σ_i A_i y_i, also in the `rho` dataset and every per-mass quantity ([parameters.md](parameters.md#mass-per-h-nucleus-prim_mass_per_h-metal_mass_per_h)); absent = constant, m_H = (1 + 4 × 8.33e-2) m_p |
 | `h2heat_ncr` | string | *(optional)* `"<name> (<formula and source>)"` when `METAL_H2HEAT_NCR` is not `omukai2000`, the default `cascade` included ([parameters.md](parameters.md#h2-formation-heating-prim_h2heat_ncr-metal_h2heat_ncr)); absent = `omukai2000` |
 | `grain_balance` | string | *(optional)* `"<name> (<balance and source>)"` when `METAL_GRAIN_BALANCE` is not `tgas_field`, the default `emitter_field` included ([parameters.md](parameters.md#grain-energy-balance-metal_grain_balance)); absent = `tgas_field` |
+| `cont_emission` | string | *(optional)* `"abundances_tau"` when `METAL_CONT_EMISSION=abundances_tau`: gas continuum at the cell's abundances with grey dust ([physics §6.2.7](physics/06_cooling_heating.md#627-gas-continuum-with-grey-dust)); absent = `lte_table`, the default |
 | `cont_escape` | string | `"step"` or `"smooth"` (`METAL_CONT_ESCAPE`); written for the abundance mixture or an explicitly selected step law. Absence with the LTE table means step. |
 | `photo_reverse_field` | string | *(optional)* `"mix (<formula>)"` when `METAL_PHOTO_REVERSE_FIELD=mix`, the default ([parameters.md](parameters.md#photon-reverse-field-metal_photo_reverse_field)); absent = `tgas` |
 | `lw_spectrum` | string | *(optional)* `"<shape> (<J_nu, T_bb, Hm_photodetach>)"` when `METAL_LW_SPECTRUM` is not `flat` ([parameters.md](parameters.md#lw-spectrum-prim_lw_spectrum-metal_lw_spectrum)); absent = `flat` |
 | `Hm_photodetach` | float64 | *(optional)* H⁻ photodetachment factor F of `METAL_LW_SPECTRUM` (k_H⁻ = 1.1e-10 J_LW21 F s⁻¹), with `lw_spectrum`; absent = 1 |
 | `lw_cross_shield` | string | *(optional)* `"none"` when `METAL_LW_CROSS_SHIELD=none`; absent = `wg11` |
 | `photo_reverse_levels` | string | *(optional)* `"lte"` when `METAL_PHOTO_REVERSE_LEVELS=lte`; absent = `populations` |
-| `hd_cooling` | string | `"ncr"` (default) or `"lipovka2005"` (`METAL_HD_COOLING`), written for every choice; absent = a file written before the option (`lipovka2005`) |
+| `hd_cooling` | string | `"ncr"` (default) or `"lipovka2005"` (`METAL_HD_COOLING`), written for every choice; a missing attribute means `lipovka2005` |
 | `dplus_h2_rate` | string | *(optional)* `"constant"`, `"langevin"` or `"faure2024"` (`METAL_DPLUS_H2_RATE`); absent = `ga08` |
 | `h2heat_cascade` | string | *(optional)* sub-options and the sha256 of the tables (`split=...; grain=...; ...; tables=<sha256>`) when `METAL_H2HEAT_NCR=cascade` (the default); absent otherwise |
 | `water_chain_rates` | string | *(optional)* `"rate22 (...)"` when `METAL_WATER_CHAIN_RATES=rate22`, the UMIST RATE22 coefficients of reactions 348, 377, 410 ([parameters.md](parameters.md#water-chain-ion-reactions-metal_water_chain_rates)); absent = `default` |
@@ -379,8 +380,8 @@ One row is written every `METAL_OUTPUT_STRIDE` steps (default: 10).
 | `Lambda_net` | (N_rows,) | Net cooling [erg g⁻¹ s⁻¹] |
 | `Lambda_line` | (N_rows,) | Total line cooling |
 | `Lambda_cnt` | (N_rows,) | Total continuum cooling (grain + gas) |
-| `Lambda_gr` | (N_rows,) | Grain continuum cooling |
-| `Lambda_gas` | (N_rows,) | Gas continuum cooling (H ff + H₂ CIA) |
+| `Lambda_gr` | (N_rows,) | Grain continuum cooling; under `abundances_tau` the escaping emission less the net transfer X of the next row |
+| `Lambda_gas` | (N_rows,) | Gas continuum cooling: under `lte_table` (default) the tabulated mean opacity, under `abundances_tau` the escaping emission of the six processes of docs/physics §6.1.7 plus X, the net radiative transfer from the gas to the grains ([§6.2.7](physics/06_cooling_heating.md#627-gas-continuum-with-grey-dust)) |
 | `Lambda_chem` | (N_rows,) | Chemical cooling |
 | `Gamma_cmp` | (N_rows,) | Compressional heating |
 | `Lambda_H2` | (N_rows,) | H₂ line cooling |

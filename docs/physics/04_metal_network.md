@@ -59,8 +59,8 @@ K_\mathrm{eq}(T) = \left(\frac{2\pi k_\mathrm{B} T}{h^2}\right)^{\frac{3}{2}(M-N
 \qquad \text{(N21, eqs. 7–8)},
 ```
 
-with the partition functions $`z`$ of Chapter 2. The reverse of a radiative process is reduced by $`1 - e^{-\tau_\mathrm{cont}}`$ (N21, eq. 9), with the continuum optical depth $`\tau_\mathrm{cont} = (\kappa_\mathrm{gas} + Z\kappa_\mathrm{gr})\rho\lambda_\mathrm{J}/2`$
-(Chapter 6, §6.1.2). This is the field $`(1 - e^{-\tau_\mathrm{cont}})\,B_\nu(T)`$ of
+with the partition functions $`z`$ of Chapter 2. The reverse of a radiative process is reduced by $`1 - e^{-\tau_\mathrm{cont}}`$ (N21, eq. 9), with the continuum optical depth $`\tau_\mathrm{cont} = (\kappa_\mathrm{gas} + Z\kappa_\mathrm{gr})\rho L`$
+on the column of the cooling (Chapter 6, §6.1.2; $`L = \lambda_\mathrm{J}/2`$ in the collapse applications). This is the field $`(1 - e^{-\tau_\mathrm{cont}})\,B_\nu(T)`$ of
 `METAL_PHOTO_REVERSE_FIELD=tgas`. The default `mix`
 weights the reverse at the gas temperature and at the grain temperature by the
 shares of the gas and the grains in the continuum opacity, the grain term capped
@@ -68,8 +68,10 @@ by the gas term where $`T_\mathrm{gr} < T`$
 ([parameters.md](../parameters.md#photon-reverse-field-metal_photo_reverse_field)).
 
 The metal network applies the H entrance-state factors of Chapter 3, §3.1.2,
-to the reverse directions of full rows 15, 17 and 36. Its minimal network
-retains full row 17 (compact row 7).
+to the reverse directions of full rows 15, 17, 36, 62, 64, 65 and 82. Its minimal network
+retains full row 17 (compact row 7). The reverses of the neutralization of H⁻ with the ions of
+Li, C, O, Na and Mg (rows 802, 297, 347, 705 and 720) keep the LTE populations of the
+products, because the branching into their levels is not included.
 
 **Heat of reaction.** Each row stores the energy ΔE [erg] released by its
 forward reaction. ΔE follows from the ionization and dissociation energies of
@@ -264,7 +266,7 @@ No. n" is reaction n of GA08, Table A1.
 | 817 | H + LiH⁺ → H₂ + Li⁺ | Li17 | $`8.7\times10^{-10}T^{0.040}e^{T/5.92\times10^8}`$ | B11 No. 19 |
 | 818 | H + Li → LiH + γ | Li5 | $`4.0\times10^{-20}\exp[-T/4065 + (T/13193)^3]`$; Chapter 3, §3.2.3 | B11 No. 3 |
 | 819 | H₂⁺ + Li → H⁺ + LiH | Li18 | $`6.3\times10^{-10}e^{-2553/T}`$ ($`T < 500`$ K), $`7.2\times10^{-14}T^{1.18}e^{-1470/T}`$ | B11 No. 9 |
-| 821 | Li²⁺ + e → Li⁺ + γ | Li19 | $`5.34\times10^{-8}T_{300}^{-1.23}e^{-T/9.23\times10^5}`$ | Lepp et al. (2002) |
+| 821 | Li²⁺ + e → Li⁺ + γ | Li19 | $`1.87\times10^{-11}T_{300}^{-0.641}e^{-T/1.76\times10^6} + 5.34\times10^{-8}T_{300}^{-1.23}e^{-9.23\times10^5/T}`$; Chapter 3, §3.2.6 | Lepp et al. (2002, Table 1, Nos. 11, 12) |
 | 822 | Li³⁺ + e → Li²⁺ + γ | Li20 | $`4.83\times10^{-11}T_{300}^{-0.621}e^{-T/1.67\times10^6}`$ | Lepp et al. (2002) |
 | 823 | D⁻ + Li⁺ → D + Li | Li21 | $`3.71\times10^{-7}T_{300}^{-0.51}e^{T/44100}`$ | Lepp et al. (2002) |
 | 824 | D⁺ + Li⁻ → D + Li | Li22 | $`2.28\times10^{-7}T_{300}^{-0.51}e^{T/44100}`$ | Lepp et al. (2002) |

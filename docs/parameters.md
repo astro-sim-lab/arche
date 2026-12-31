@@ -34,7 +34,7 @@ Precedence in `run_collapse.sh` is:
 | `PRIM_FF_RET` | no | `1.0` | Free-fall retardation factor f_ret.  `1.0` = standard free-fall; `> 1` slows collapse.  Ignored when `PRIM_FRET_TABLE` or `PRIM_FF_GAMMA` is set |
 | `PRIM_FRET_TABLE` | no | *(unset)* | Path to a 2-column ASCII table `nH [cm⁻³]  f_ret` (step-function, ratchet-forward).  Rows in ascending nH with f_ret > 0; blank lines and lines starting with `#` are skipped, any other line stops the run.  When set, overrides `PRIM_FF_RET`; filename gets `_fret-step` suffix.  Ignored when `PRIM_FF_GAMMA` is set |
 | `PRIM_FF_GAMMA` | no | *(unset)* | Enable gamma-dependent collapse factor (flag; set to `1`).  Uses `t_eff = t_ff / sqrt(1−f(γ))` (Higuchi+2018 Eq.5-7), with γ chosen by `PRIM_FF_GAMMA_SOURCE`; see [Gamma-dependent collapse factor](#gamma-dependent-collapse-factor-prim_ff_gamma-metal_ff_gamma).  Overrides `PRIM_FF_RET` and `PRIM_FRET_TABLE`; filename gets `_fret-gamma` suffix |
-| `PRIM_FF_GAMMA_SOURCE` | no | `adiabatic` | γ passed to f(γ) in the `PRIM_FF_GAMMA` mode (case-insensitive): `adiabatic` = the adiabatic index of the equation of state, f not limited (the behaviour of earlier versions); `effective` = γ_eff ≡ dlnP/dlnρ of the trajectory, f ≤ 0.95, free fall until γ_eff first falls below 1.  An unknown name, or `effective` without `PRIM_FF_GAMMA`, stops the run before the first step (exit code 1) |
+| `PRIM_FF_GAMMA_SOURCE` | no | `adiabatic` | γ passed to f(γ) in the `PRIM_FF_GAMMA` mode (case-insensitive): `adiabatic` = the adiabatic index of the equation of state, f not limited; `effective` = γ_eff ≡ dlnP/dlnρ of the trajectory, f ≤ 0.95, free fall until γ_eff first falls below 1.  An unknown name, or `effective` without `PRIM_FF_GAMMA`, stops the run before the first step (exit code 1) |
 | `PRIM_XNH0` | no | `0.1` | Initial H number density [cm⁻³] |
 | `PRIM_TK0` | no | `100.0` | Initial gas temperature [K] |
 | `PRIM_YE0` | no | `1e-4` | Initial electron fraction y(e⁻) = y(H⁺).  Must be in [0, 1) |
@@ -43,14 +43,14 @@ Precedence in `run_collapse.sh` is:
 | `PRIM_ABUNDANCE_SET` | no | `solar` | Abundance preset (`solar`, `default`, `alpha-enhanced`).  For primordial species, all presets currently use identical values |
 | `PRIM_YHE` | no | `8.33e-2` (the preset's) | Initial He/H number ratio y(He).  Must be finite and ≥ 0.  A value other than the preset's adds the root attribute `ic_y_He` and needs `PRIM_MASS_PER_H=composition`: with `constant` (which assumes He/H = 8.33e-2) the run stops before the first step (exit code 1) |
 | `PRIM_YD` | no | `2.58e-5` (the preset's) | Initial D/H number ratio, D in all its species (`collapse_primordial` only).  Must be finite and ≥ 0, and leave y(D) = y_D − y(HD) ≥ 0 (otherwise the run stops before the first step, exit code 1); `PRIM_YD=0 PRIM_YHD=0` runs without deuterium.  A value other than the preset's adds the root attribute `ic_y_D`.  The constant mass per H nucleus ignores D, so no `PRIM_MASS_PER_H` check |
-| `PRIM_MASS_PER_H` | no | `constant` | Mass per H nucleus m_H (ρ = n_H m_H), case-insensitive: `constant` = (1 + 4 × 8.33e-2) m_p (the behaviour of earlier versions, bit for bit); `composition` = m_p Σ_i A_i y_i of the cell's y.  See [Mass per H nucleus](#mass-per-h-nucleus-prim_mass_per_h-metal_mass_per_h).  `composition` adds the root attribute `mass_per_h`; an unknown name stops the run before the first step (exit code 1) |
-| `PRIM_H2HEAT_NCR` | no | `cascade` | Critical density of the H₂ formation heating, case-insensitive: `cascade` (the default), `omukai2000` (the default before; the expression of earlier versions, bit for bit), `lique2015`, `lique2015_extrap`, `lique2015_l20`.  See [H2 formation heating](#h2-formation-heating-prim_h2heat_ncr-metal_h2heat_ncr).  A value other than `omukai2000`, the default `cascade` included, adds the root attribute `h2heat_ncr`; an unknown name stops the run before the first step (exit code 1) |
+| `PRIM_MASS_PER_H` | no | `constant` | Mass per H nucleus m_H (ρ = n_H m_H), case-insensitive: `constant` = (1 + 4 × 8.33e-2) m_p; `composition` = m_p Σ_i A_i y_i of the cell's y.  See [Mass per H nucleus](#mass-per-h-nucleus-prim_mass_per_h-metal_mass_per_h).  `composition` adds the root attribute `mass_per_h`; an unknown name stops the run before the first step (exit code 1) |
+| `PRIM_H2HEAT_NCR` | no | `cascade` | Critical density of the H₂ formation heating, case-insensitive: `cascade` (the default), `omukai2000`, `lique2015`, `lique2015_extrap`, `lique2015_l20`.  See [H2 formation heating](#h2-formation-heating-prim_h2heat_ncr-metal_h2heat_ncr).  A value other than `omukai2000`, the default `cascade` included, adds the root attribute `h2heat_ncr`; an unknown name stops the run before the first step (exit code 1) |
 | `PRIM_H2HEAT_CASCADE_SPLIT`, `_HIGHV`, `_ROT`, `_XROT`, `_LOWT` | no | see the section | Sub-options of `PRIM_H2HEAT_NCR=cascade` (case-insensitive).  See [H2 formation heating](#h2-formation-heating-prim_h2heat_ncr-metal_h2heat_ncr).  An unknown name, or a non-default value without `PRIM_H2HEAT_NCR=cascade`, stops the run with exit code 1 |
-| `PRIM_LW_CROSS_SHIELD` | no | `wg11` | Lyman-Werner cross-shielding (`ChemParams::lw_cross_shield`): `wg11` = H I shields H₂ and HD, H₂ shields HD: the factors of Wolcott-Green & Haiman (2011, eq. 12, Table 1) multiply ARCHE's self-shielding as in their eqs. 11 and 13 (for H₂ the self-shielding is WG19's, not their eq. 8, so their factor-of-two accuracy is not established for the product), with the app's columns N(H I) = y(H) n_H L_sh,H and N(H₂); `none` = each molecule by its own column only (the rates before the option).  No effect for `PRIM_JLW21` = 0.  `none` adds the root attribute `lw_cross_shield = none`; an unknown name stops the run before the first step (exit code 1).  Read by `collapse_primordial` only (the `prim_chem` application always uses `wg11`).  Docs/physics chapter 7, §7.1.1 |
+| `PRIM_LW_CROSS_SHIELD` | no | `wg11` | Lyman-Werner cross-shielding (`ChemParams::lw_cross_shield`): `wg11` = H I shields H₂ and HD, H₂ shields HD: the factors of Wolcott-Green & Haiman (2011, eq. 12, Table 1) multiply ARCHE's self-shielding as in their eqs. 11 and 13 (for H₂ the self-shielding is WG19's, not their eq. 8, so their factor-of-two accuracy is not established for the product), with the app's columns N(H I) = y(H) n_H L_sh,H and N(H₂); `none` = each molecule by its own column only.  No effect for `PRIM_JLW21` = 0.  `none` adds the root attribute `lw_cross_shield = none`; an unknown name stops the run before the first step (exit code 1).  Read by `collapse_primordial` only (the `prim_chem` application always uses `wg11`).  Docs/physics chapter 7, §7.1.1 |
 | `PRIM_PHOTO_REVERSE_LEVELS` | no | `populations` | Entrance levels of the photon reverse of case-B recombination, H + γ → H⁺ + e (`ChemParams::photo_reverse_levels`): `populations` = photoionization from n ≥ 2 weighted by the H(n) populations of the local excitation solve, k_rev × W, W = b₂[4s f₂ₛ + (4/3)(1 − s) f₂ₚ] + f₃ b₃ + f₄ b₄ + (f₅ + f₍>5₎) b₅, bₙ = xₙ/xₙ^LTE, fₙ = αₙ/α_B (W = 1 in LTE); `lte` = every level at LTE (W = 1).  `lte` adds the root attribute `photo_reverse_levels = lte`; an unknown name stops the run before the first step (exit code 1).  Read by `collapse_primordial` only (the `prim_chem` application always uses `populations`).  Docs/physics chapter 3, §3.1.2 |
-| `PRIM_HD_COOLING` | no | `ncr` | HD line cooling coefficient (`ChemParams::hd_cooling`): `ncr` = L_LTE [1 + (n_cr/n_H)^0.55]^(−1/0.55), n_cr = L_LTE/L_low, between the LTE fit of Coppola, Lodi & Tennyson (2011, eq. 7, Table 1) and the low-density limit (Lipovka et al. 2005 eq. 5 above 181.87 K, Galli & Palla 1998 eq. A.8 below), the exponent fitted to Lipovka et al. (2005) eq. 4 at 100–10³ K; never above L_LTE; `lipovka2005` = Lipovka et al. (2005) eq. 4 at every temperature, n_H held at 10⁸ cm⁻³ above, ∝ n_H below 1 cm⁻³ (the coefficient of earlier versions, bit for bit).  The root attribute `hd_cooling` records the choice in every output file (absent in files written before the option, which used `lipovka2005`); an unknown name stops the run before the first step (exit code 1).  Read by `collapse_primordial` only (the `prim_chem` application always uses `ncr`).  Docs/physics chapter 6, §6.1.4 |
+| `PRIM_HD_COOLING` | no | `ncr` | HD line cooling coefficient (`ChemParams::hd_cooling`): `ncr` = L_LTE [1 + (n_cr/n_H)^0.55]^(−1/0.55), n_cr = L_LTE/L_low, between the LTE fit of Coppola, Lodi & Tennyson (2011, eq. 7, Table 1) and the low-density limit (Lipovka et al. 2005 eq. 5 above 181.87 K, Galli & Palla 1998 eq. A.8 below), the exponent fitted to Lipovka et al. (2005) eq. 4 at 100–10³ K; never above L_LTE; `lipovka2005` = Lipovka et al. (2005) eq. 4 at every temperature, n_H held at 10⁸ cm⁻³ above, ∝ n_H below 1 cm⁻³.  The root attribute `hd_cooling` records the choice in every output file (a missing attribute means `lipovka2005`); an unknown name stops the run before the first step (exit code 1).  Read by `collapse_primordial` only (the `prim_chem` application always uses `ncr`).  Docs/physics chapter 6, §6.1.4 |
 | `PRIM_DPLUS_H2_RATE` | no | `ga08` | Rate coefficient of D⁺ + H₂ → H⁺ + HD (`ChemParams::dplus_h2_rate`): `ga08` = Glover & Abel (2008) No. 39, (0.417 + 0.846 log₁₀T − 0.137 log₁₀²T) × 10⁻⁹ cm³ s⁻¹, extrapolated beyond the 600 K source upper limit through 10,000 K, held at its 10,000 K value above that temperature, and floored at zero; `constant` = 1.6e-9 cm³ s⁻¹ at every T (AREPO `CHEMISTRY_SC` with `CHEM_HIRANO`; inside the scatter of the quantum, QCT and RPMD calculations at 20–100 K); `langevin` = 2.1e-9 cm³ s⁻¹ (the Langevin rate: Smith, Adams & Alge 1982, Galli & Palla 1998 D8, KROME, the original AREPO `CHEMISTRY_SC`); `faure2024` = 1.5e-9 cm³ s⁻¹ (Faure et al. 2024 Table 1 D5).  Sources: [physics §3.2.9](physics/03_primordial_network.md).  The reverse HD + H⁺ → D⁺ + H₂ follows from detailed balance with the chosen forward rate.  Another value stops the run with exit code 1; a choice other than `ga08` is announced on stdout and written as the root attribute `dplus_h2_rate` ([output_schema.md](output_schema.md)) |
-| `PRIM_LW_SPECTRUM` | no | `flat` | Spectral shape below 13.6 eV for the H⁻ photodetachment, case-insensitive: `flat` (the rate of earlier versions, bit for bit), `powerlaw` (J_ν ∝ ν⁻¹), `blackbody` (with `PRIM_LW_TBB`).  `PRIM_JLW21` stays the intensity at 12.4 eV.  See [LW spectrum](#lw-spectrum-prim_lw_spectrum-metal_lw_spectrum).  A value other than `flat` adds the root attributes `lw_spectrum` and `Hm_photodetach`; an unknown name stops the run before the first step (exit code 1) |
+| `PRIM_LW_SPECTRUM` | no | `flat` | Spectral shape below 13.6 eV for the H⁻ photodetachment, case-insensitive: `flat`, `powerlaw` (J_ν ∝ ν⁻¹), `blackbody` (with `PRIM_LW_TBB`).  `PRIM_JLW21` stays the intensity at 12.4 eV.  See [LW spectrum](#lw-spectrum-prim_lw_spectrum-metal_lw_spectrum).  A value other than `flat` adds the root attributes `lw_spectrum` and `Hm_photodetach`; an unknown name stops the run before the first step (exit code 1) |
 | `PRIM_LW_TBB` | with `blackbody` | — | Black-body temperature [K], 1e3–1e7.  Required with `PRIM_LW_SPECTRUM=blackbody` and rejected without it (exit code 1) |
 | `PRIM_H2HEAT_CASCADE_GRAIN`, `_GRAIN_WEIGHTS` | no | *(unset)* | Not read (the primordial model has no grains); a value other than `silicate`, or any weights, stops the run with exit code 1 |
 | `PRIM_INTEGRATOR` | no | `be` | Time discretisation of the chemistry's network steps (`ChemParams::integrator`), case-insensitive: `be` (or `backward_euler`) = backward Euler, the default; `bdf2` = backward Euler, continued with BDF of order 1–2 in a call that backward Euler does not finish in three attempts (see `docs/api_reference.md`, `ChemParams`; the method: [numerics, §5.1.1](numerics/05_optional_integrators.md)).  `bdf2` is announced on stdout; an unknown name stops the run before the first step (exit code 1) |
@@ -68,13 +68,13 @@ Precedence in `run_collapse.sh` is:
 | `PRIM_CHECK_DLOG_Y_HD` | no | `0.025` | `backward_euler_one_step_checked`: the bound of the change of y(HD) [dex, log₁₀] (`ChemParams::check_dlog_y_HD`; finite and > 0); y(H₂) and y(e) keep `PRIM_CHECK_DLOG_Y` |
 | `PRIM_SUBSTEP_EPS` | no | `0.05` | Sub-step factor ε of `per_species_substep` (`ChemParams::substep_eps`; > 0) [-] |
 | `PRIM_SUBSTEP_MAX_NNUC` | no | `1e14` | Above n_H × (mass per H nucleus / m_p) = ρ/m_p of this value [cm⁻³] `per_species_substep` hands the call to `backward_euler_adaptive` (`ChemParams::substep_max_n_nuclei`; > 0).  The mass per H nucleus is that of the run (`PRIM_MASS_PER_H`) |
-| `PRIM_CONT_EMISSION` | no | `abundances_tau` | Gas continuum emission and depth (`ChemParams::cont_emission`): `abundances_tau` (the default, `ContEmission::model_default`) = the optically thin emissivities of H free–bound, H⁻ free–bound, H⁻ free–free, H free–free and H₂–H₂ / H₂–He collision-induced emission at the cell's abundances (Matsukoba et al. 2019, Appendix A.1), times (1 − T_rad⁴/T⁴) β_cont, with the depth τ_cont = (κ_P κ_R)^½ ρλ_J/2 from the Planck and Rosseland means at the cell's abundances (their Appendix A.2; 0 where the bound (κ_P κ_A)^½ ρλ_J/2 is below 10⁻⁵, weighted smoothly up to 10⁻⁴, §6.1.7), used also for the H₂/HD line attenuation and, through the source function, for the photo reverses (docs/physics chapter 6, §6.1.7); `abundances` = the same emission with τ_cont from the table's κ_gas; `lte_table` = 4σ(T⁴ − T_rad⁴) κ_gas β_cont with the tabulated LTE-composition opacity κ_gas for emission and depth (the default before `abundances_tau`; gives the earlier results bit for bit).  The run records the choice in the root attribute `cont_emission` (always written; files from before the change carry it only for `abundances`, absent there = `lte_table`).  An unknown name stops the run before the first step (exit code 1) |
-| `PRIM_CONT_ESCAPE` | no | `smooth` | Continuum escape fraction β_cont (`ChemParams::cont_escape`; models without grains): `smooth` = 1/[(1 + τ_cont)(1 + τ_cont/10)] (Hirano & Yoshida 2013, eq. 6; the default, `ContEscape::model_default`); `step` = 1 for τ_cont ≤ 1, τ_cont⁻² above, on the same τ_cont (docs/physics chapter 6, §6.1.2).  `step` was the default before `smooth`; the choice matters where τ_cont passes through 1 (n_H ~ 10¹⁶ cm⁻³), most in fast compression.  The run records the law in the root attribute `cont_escape` (always written since the change; in older files absent = `step`).  An unknown name stops the run before the first step (exit code 1) |
+| `PRIM_CONT_EMISSION` | no | `abundances_tau` | Gas continuum emission and depth (`ChemParams::cont_emission`): `abundances_tau` (the default, `ContEmission::model_default`) = the optically thin emissivities of H free–bound, H⁻ free–bound, H⁻ free–free, H free–free and H₂–H₂ / H₂–He collision-induced emission at the cell's abundances (Matsukoba et al. 2019, Appendix A.1; H⁻ free–free and the collision-induced terms from the Planck means of their absorption), times (1 − T_rad⁴/T⁴) β_cont, with the depth τ_cont = (κ_P κ_R)^½ ρλ_J/2 from the Planck and Rosseland means at the cell's abundances (their Appendix A.2; 0 where the bound (κ_P κ_A)^½ ρλ_J/2 is below 10⁻⁵, weighted smoothly up to 10⁻⁴, §6.1.7), used also for the H₂/HD line attenuation and, through the source function, for the photo reverses (docs/physics chapter 6, §6.1.7); `abundances` = the same emission with τ_cont from the table's κ_gas; `lte_table` = 4σ(T⁴ − T_rad⁴) κ_gas β_cont with the tabulated LTE-composition opacity κ_gas for emission and depth.  The run records the choice in the root attribute `cont_emission` (always written; a missing attribute means `lte_table`).  An unknown name stops the run before the first step (exit code 1) |
+| `PRIM_CONT_ESCAPE` | no | `smooth` | Continuum escape fraction β_cont (`ChemParams::cont_escape`; models without grains): `smooth` = 1/[(1 + τ_cont)(1 + τ_cont/10)] (Hirano & Yoshida 2013, eq. 6; the default, `ContEscape::model_default`); `step` = 1 for τ_cont ≤ 1, τ_cont⁻² above, on the same τ_cont (docs/physics chapter 6, §6.1.2).  The choice matters where τ_cont passes through 1 (n_H ~ 10¹⁶ cm⁻³), most in fast compression.  The run records the law in the root attribute `cont_escape` (always written; a missing attribute means `step`).  An unknown name stops the run before the first step (exit code 1) |
 | `PRIM_RTOL` | no | `1e-4` | Relative tolerance of the error-controlled chemistry integrator (`ChemParams::rtol`) |
 | `PRIM_ATOL` | no | `1e-14` | Absolute tolerance per H nucleus, the same for every species (`ChemParams::atol`) |
 | `PRIM_RTOL_T` | no | `1e-4` | Relative tolerance of the temperature (`ChemParams::rtol_T`) |
-| `PRIM_USE_SAHA` | no | on | `0` solves the kinetic network at every density; any other value (or unset) takes the Saha regime above `PRIM_SAHA_NH` (`ChemParams::use_saha`) |
-| `PRIM_SAHA_NH` | no | `1e18` | Density [cm⁻³] above which the Saha regime is used (`ChemParams::saha_threshold_nH`).  The Saha solvers are built for nH > 1e18 cm⁻³; a lower value is outside that range |
+| `PRIM_USE_SAHA` | no | on | `0` solves the kinetic network at every density; any other value (or unset) takes the Saha regime above `PRIM_SAHA_NH` and from 2000 K on (`ChemParams::use_saha`) |
+| `PRIM_SAHA_NH` | no | `1e18` | Density [cm⁻³] above which the Saha regime is used, from 2000 K on (`ChemParams::saha_threshold_nH`).  The Saha solvers are built for nH > 1e18 cm⁻³; a value down to 1e15 changes the T of a collapse by less than 1e-4, and y(e⁻) near 2000 K by a few per cent |
 | `PRIM_SAHA_NT_TOL` | no | `1e-3` | With ζ > 0 (or ζ_X > 0), the Saha regime is used only where the non-thermal ionization shifts y(e⁻) at the Saha state by at most this fraction; `0` = never with non-thermal ionization (`ChemParams::saha_nonthermal_tol`) |
 | `PRIM_BENCH` | no | off | Any value other than `0` writes the wall time of every `chem_full_step` call to `<PRIM_OUTDIR>/bench_CR<cr_tag>[_min].csv` (columns `step,nH_cm3,wall_us`) |
 | `PRIM_XNH_STOP` | no | `1e21` | Stop threshold for H number density [cm⁻³] (> 0).  Set `1e23` to run to that density (range of validity: [physics/01_collapse_dynamics.md §1.2.4](physics/01_collapse_dynamics.md#124-end-of-a-run)) |
@@ -140,14 +140,15 @@ applications also use it for n_H = ρ / m_H after each density update.
 
 | Choice | m_H | Notes |
 |---|---|---|
-| `constant` (default) | (1 + 4 y_He,ref) m_p = 1.3332 m_p, y_He,ref = 8.33 × 10⁻² | Independent of the cell's y.  The value of earlier versions |
+| `constant` (default) | (1 + 4 y_He,ref) m_p = 1.3332 m_p, y_He,ref = 8.33 × 10⁻² | Independent of the cell's y |
 | `composition` | m_p Σ_i A_i y_i | A_i = nucleons of species i (H 1, He 4, D 2, Li 7, C 12, O 16, Na 23, Mg 24, K 39 per nucleus).  The electron, the grain charge states and the grain-volume tracer count 0 |
 
 - **Where it applies**: the equation of state (e, μ, γ) and the thermo queries
   of the facade, the line and continuum cooling, CR and X-ray heating, the
   chemistry heat, the grain temperature and grain cooling, the grain-surface
-  rates, the grain evaporation, the Jeans length inside the rate kernel, and the
-  integrator.  With `composition` the X-ray channel's electron fraction is
+  rates, the grain evaporation, the Jeans length inside the rate kernel (line
+  escape of the H level populations), and the integrator.  With `composition`
+  the X-ray channel's electron fraction is
   x_e = y_e / (1 + y_He,nuclei), y_He,nuclei the He nuclei of y, instead of
   y_e / (1 + y_He,ref).
 - **When it is computed**: once at the start of each `chem_full_step`, from the
@@ -276,7 +277,7 @@ force to gravity at the cloud centre.
 | `adiabatic` (default) | γ_ad, the adiabatic index of the equation of state at the start of the step | none: t_eff = t_ff / sqrt(max(1 − f, 10⁻¹⁰)) | root attribute `ff_gamma_source` only |
 | `effective` | γ_eff ≡ dlnP/dlnρ along the trajectory, estimated from past steps (below) | f ∈ [0, 0.95]; free fall until γ_eff first falls below 1 | datasets and attributes listed under **Outputs** below |
 
-- `adiabatic` is the behaviour of earlier versions.  The fit reaches f ≥ 1 for 4/3 ≤ γ_ad ≤ 1.40, where
+- With `adiabatic` the fit reaches f ≥ 1 for 4/3 ≤ γ_ad ≤ 1.40, where
   the floor holds t_eff at 10⁵ t_ff, and f < 0 (t_eff < t_ff) for γ_ad > 1.956.
 - `effective` follows the definition of both papers, where γ is dlnP/dlnρ along the trajectory, not
   γ_ad.  The rest of this section up to **Adiabatic versus effective** describes it; none of it
@@ -284,7 +285,7 @@ force to gravity at the cloud centre.
 - An unknown name, or `effective` without the flag, stops the run before the first step (exit
   code 1).  `adiabatic` without the flag is accepted; it is the default.
 - The root attribute `ff_gamma_source` (`adiabatic` or `effective`) is written in the flag's mode
-  only.  Files of earlier versions lack it; those runs used γ_ad.
+  only; a missing attribute means `adiabatic`.
 
 **Effective source: estimate of γ_eff.**  P is the gas pressure p = ρkT/(μm_p) of the collapse loop.
 The code estimates γ_eff as follows:
@@ -418,22 +419,18 @@ evaluation (the energy equation and its Jacobian row).
 
 | Value | n_cr [cm⁻³] |
 |---|---|
-| `omukai2000` (the default before `cascade`) | 10⁶ T^−1/2 / [1.6 y(H) exp(−(400/T)²) + 1.4 y(H₂) exp(−12000/(T+1200))]: Omukai 2000 (ApJ 534, 809) eq. 23, which is Hollenbach & McKee 1979 (ApJS 41, 555) eq. 6.45 with γ₂₀^H and γ₁₀^H₂ of their eq. 6.29 |
+| `omukai2000` | 10⁶ T^−1/2 / [1.6 y(H) exp(−(400/T)²) + 1.4 y(H₂) exp(−12000/(T+1200))]: Omukai 2000 (ApJ 534, 809) eq. 23, which is Hollenbach & McKee 1979 (ApJS 41, 555) eq. 6.45 with γ₂₀^H and γ₁₀^H₂ of their eq. 6.29 |
 | `lique2015` | 10⁻⁶ / [y(H) L_eff(T) + y(H₂) 1.4 × 10⁻¹² T^1/2 exp(−12000/(T+1200))], with L_eff = ⟨S2⟩ + ⟨S1⟩/2 from the rate coefficients of Lique 2015 (MNRAS 453, 810); held at its 100 K value below 100 K and at its 5000 K value above 5000 K |
 | `lique2015_extrap` | sensitivity option: as `lique2015`, but below 100 K L_eff is extrapolated as a power law with the slope between 100 and 200 K (d ln L_eff / d ln T = 3.02) |
 | `lique2015_l20` | sensitivity option: as `lique2015` with L20 = ⟨S2⟩ (the Δv = 2 rate alone, the definition of γ₂₀^H) in place of L_eff |
 | `cascade` (default) | no single n_cr: f of each formation channel from a 15-level vibrational cascade solved at run time.  See **Vibrational cascade** below |
 
-The default is `cascade`.  `omukai2000`, the default before, stays
-selectable (`*_H2HEAT_NCR=omukai2000`, or `COMMON_H2HEAT_NCR=omukai2000` in
-`params/default.conf`): with it a run gives the output, attribute set included,
-that it gave before `cascade` became the default, bit for bit.  Other changes of
-the same release change the output as well (see the [release notes](release_notes.md)).
+`COMMON_H2HEAT_NCR` in `params/default.conf` sets the primordial and the metal run
+together.
 
 * The rest of this list is about the single-step values (all but
   `cascade`).
-* `omukai2000` is the expression of earlier versions of this code.  It is
-  the expression of the one-zone model of Omukai (2000).  Chiaki et al. 2015 (MNRAS 446, 2659,
+* `omukai2000` is the expression of the one-zone model of Omukai (2000).  Chiaki et al. 2015 (MNRAS 446, 2659,
   §2.1, p. 2660) follow that one-zone model; their text does not state the
   n_cr they use.
 * In `omukai2000`, A = 10⁻⁶ s⁻¹ is the value of Hollenbach & McKee (1979,
@@ -524,8 +521,7 @@ the same release change the output as well (see the [release notes](release_note
   exit code 1 when the variable holds any other value, valid or not.
 * The HDF5 root attribute `h2heat_ncr` records a value other than
   `omukai2000` with its formula and source.
-  It is not written for `omukai2000`, so a run with `omukai2000` keeps the
-  attribute set of earlier versions; a missing attribute means `omukai2000`.
+  It is not written for `omukai2000`; a missing attribute means `omukai2000`.
   A run with the default `cascade` writes it.
   For any other value, if writing the attribute or closing the file fails,
   the run removes the file and exits with code 1, since the file would
@@ -688,8 +684,8 @@ temperature inside each v.
 | `METAL_YHE` | no | `8.33e-2` (the preset's) | Initial He/H number ratio; same checks, attribute and need of `METAL_MASS_PER_H=composition` as `PRIM_YHE` |
 | `METAL_MASS_PER_H` | no | `constant` | Mass per H nucleus; same values as `PRIM_MASS_PER_H`.  `composition` counts the metals in the gas, in the ices and locked in the dust (C_s, O_s, Mg_s, Na_s, K_s) |
 | `METAL_INTEGRATOR` | no | `be` | Time discretisation of the network steps; same values as `PRIM_INTEGRATOR` |
-| `METAL_GRAIN_BALANCE` | no | `emitter_field` | Energy balance of the grain temperature (`ChemParams::grain_balance`), case-insensitive: `emitter_field` (the default) or `tgas_field` (the default before).  See [Grain energy balance](#grain-energy-balance-metal_grain_balance) below |
-| `METAL_PHOTO_REVERSE_FIELD` | no | `mix` | Radiation field in the reverse of the photon-emitting reactions (`ChemParams::photo_reverse_field`), case-insensitive: `mix` (the default) or `tgas` (the default before).  See [Photon reverse field](#photon-reverse-field-metal_photo_reverse_field) below |
+| `METAL_GRAIN_BALANCE` | no | `emitter_field` | Energy balance of the grain temperature (`ChemParams::grain_balance`), case-insensitive: `emitter_field` (the default) or `tgas_field`.  See [Grain energy balance](#grain-energy-balance-metal_grain_balance) below |
+| `METAL_PHOTO_REVERSE_FIELD` | no | `mix` | Radiation field in the reverse of the photon-emitting reactions (`ChemParams::photo_reverse_field`), case-insensitive: `mix` (the default) or `tgas`.  See [Photon reverse field](#photon-reverse-field-metal_photo_reverse_field) below |
 | `METAL_PHOTO_REVERSE_LEVELS` | no | `populations` | Entrance levels of the photon reverse of case-B recombination; same values, attribute and checks as `PRIM_PHOTO_REVERSE_LEVELS`.  With `METAL_PHOTO_REVERSE_FIELD=mix` the grain term is weighted with bₙ against LTE at T_gr |
 | `METAL_WATER_CHAIN_RATES` | no | `default` | Coefficients of reactions 348, 377, 410 (`ChemParams::water_chain_rate22`), case-insensitive: `default` or `rate22`.  See [Water-chain ion reactions](#water-chain-ion-reactions-metal_water_chain_rates) below |
 | `METAL_OI_H_COEF` | no | `abrahamsson2007` | O I fine-structure collision coefficients for H (`ChemParams::fs_coef.oi_h`): `abrahamsson2007`, `lique2018`, `lique2018_lamda` or `vieira2017`.  See [O I and C I fine-structure collision coefficients](#o-i-and-c-i-fine-structure-collision-coefficients) below |
@@ -709,8 +705,8 @@ temperature inside each v.
 | `METAL_RTOL` | no | `1e-4` | Relative tolerance of the error-controlled chemistry integrator (`ChemParams::rtol`) |
 | `METAL_ATOL` | no | `1e-14` | Absolute tolerance per H nucleus, the same for every species (`ChemParams::atol`) |
 | `METAL_RTOL_T` | no | `1e-4` | Relative tolerance of the temperature (`ChemParams::rtol_T`) |
-| `METAL_USE_SAHA` | no | on | `0` solves the kinetic network at every density; any other value (or unset) takes the Saha regime above `METAL_SAHA_NH` (`ChemParams::use_saha`) |
-| `METAL_SAHA_NH` | no | `1e18` | Density [cm⁻³] above which the Saha regime is used (`ChemParams::saha_threshold_nH`).  The Saha solvers are built for nH > 1e18 cm⁻³; a lower value is outside that range |
+| `METAL_USE_SAHA` | no | on | `0` solves the kinetic network at every density; any other value (or unset) takes the Saha regime above `METAL_SAHA_NH` and from 2000 K on (`ChemParams::use_saha`) |
+| `METAL_SAHA_NH` | no | `1e18` | Density [cm⁻³] above which the Saha regime is used, from 2000 K on (`ChemParams::saha_threshold_nH`).  The Saha solvers are built for nH > 1e18 cm⁻³; a value down to 1e15 changes the T of a collapse by less than 1e-4, and near 2000 K y(e⁻) by a few per cent and, at Z ≤ 10⁻⁵ Z☉, y(CO) by tens of per cent |
 | `METAL_SAHA_NT_TOL` | no | `1e-3` | With ζ > 0 (or ζ_X > 0), the Saha regime is used only where the non-thermal ionization shifts y(e⁻) at the Saha state by at most this fraction; `0` = never with non-thermal ionization (`ChemParams::saha_nonthermal_tol`) |
 | `METAL_BENCH` | no | off | Any value other than `0` writes the wall time of every `chem_full_step` call to `<METAL_OUTDIR>/bench_CR<cr_tag>_Z<z_tag>.csv` (columns `step,nH_cm3,wall_us`) |
 | `METAL_XNH_STOP` | no | `1e21` | Stop threshold for H number density [cm⁻³] (> 0).  Set `1e23` to run to that density (range of validity: [physics/01_collapse_dynamics.md §1.2.4](physics/01_collapse_dynamics.md#124-end-of-a-run)) |
@@ -725,7 +721,7 @@ temperature inside each v.
 | `METAL_MG_GAS_FRAC` | no | `0.02` | Initial Mg gas-phase fraction ([0, 1]) |
 | `METAL_CHEM_TABLE` | no | compile-time value | Path to metal_grain.h5 chemistry table |
 | `PRIM_CHEM_TABLE` | no | compile-time value | Path to primordial.h5 chemistry table |
-| `METAL_HD_COOLING` | no | `ncr` | HD line cooling coefficient; values and attribute as `PRIM_HD_COOLING` (`ncr` default, `lipovka2005` the coefficient of earlier versions).  Read by `collapse_metal_grain` only |
+| `METAL_HD_COOLING` | no | `ncr` | HD line cooling coefficient; values and attribute as `PRIM_HD_COOLING` (`ncr` default, or `lipovka2005`).  Read by `collapse_metal_grain` only |
 | `METAL_DPLUS_H2_RATE` | no | `ga08` | Rate coefficient of D⁺ + H₂ → H⁺ + HD; values and attribute as `PRIM_DPLUS_H2_RATE` (`ga08` default, `constant`, `langevin`, `faure2024`).  Read by `collapse_metal_grain` only |
 | `METAL_JLW21` | no | `0.0` | Lyman-Werner intensity J₂₁ [10⁻²¹ erg/s/cm²/Hz/sr].  `0.0` = no LW field.  Same physics as `PRIM_JLW21` (WG2019 H₂ self-shielding with α held at its 8000 K value above 8000 K, WG2011 HD, cross-shielding by H I and H₂ by default (`METAL_LW_CROSS_SHIELD`, values as `PRIM_LW_CROSS_SHIELD`), no H⁻ shielding).  **The LW field adds no heating: photoelectric heating by electrons ejected from grains is not included** (`docs/physics/06_cooling_heating.md` §6.2.6) |
 | `METAL_ZETA_X` | no | `0.0` | X-ray primary HI photoionization rate ζ_X [s⁻¹].  `0.0` = no X-ray field.  **Requires binary compiled with `-DARCHE_XRAY=ON`** (default: OFF).  Same shielding model as `PRIM_ZETA_X`.  **⚠️ High ζ_X (≥ 1e-18 s⁻¹) has not been verified for the metal model; avoid it.** |
@@ -751,7 +747,7 @@ grains themselves.  Each term below is divided by 4σ_SB and by the grain amount
 
 | Value | Balance |
 |---|---|
-| `tgas_field` (the default before `emitter_field`) | κ T_gr⁴ β = n_H L(T_gr) + κ [T_gas⁴ (1 − e^−τ) + T_rad⁴ e^−τ] |
+| `tgas_field` | κ T_gr⁴ β = n_H L(T_gr) + κ [T_gas⁴ (1 − e^−τ) + T_rad⁴ e^−τ] |
 | `emitter_field` (default) | κ T_gr⁴ = n_H L(T_gr) + κ [S⁴ (1 − β) + T_rad⁴ β] |
 
 <!-- omukai2005 disabled:
@@ -759,7 +755,7 @@ grains themselves.  Each term below is divided by 4σ_SB and by the grain amount
 -->
 
 κ is the grain Planck-mean opacity [cm² g⁻¹ per unit Z], τ the continuum optical
-depth over the Jeans length, β = min(1, τ⁻²) the continuum escape fraction, T_rad
+depth on the column `cnt_column` (here ρλ_J/2), β = min(1, τ⁻²) the continuum escape fraction, T_rad
 the CMB temperature, Z the grain amount (`METAL_Z_METAL` in Z☉), and
 4σ_SB Z n_H L(T_gr) the collisional heat transfer from the gas to the grains
 [erg g⁻¹ s⁻¹] (Omukai 2000, ApJ 534, 809, eq. 19; its coefficient is printed there
@@ -788,7 +784,7 @@ satisfy the balance.  "Clamped at T_gas" below means T_gas ≥ T_rad.
   Where T_gr is clamped at T_gas, the decomposition does not hold and
   Λ_gr = 4σ_SB κ Z (T_gas⁴ − T_rad⁴) β with κ at T_gas.
 * `tgas_field` is the grain energy balance of Nakauchi, Omukai & Susa 2021 (MNRAS
-  502, 3394, eq. 10, p. 3396) and of earlier versions of this code.  **The gas also loses the radiation that the
+  502, 3394, eq. 10, p. 3396).  **The gas also loses the radiation that the
   grains absorb from the field at T_gas**, Λ_J = 4σ_SB κ Z T_gas⁴ (1 − e^−τ).  No
   term of the model supplies that field: the gas continuum emission is Λ_gas,
   counted on its own, and the grains emit at T_gr.  Where β < 1 − e^−τ (τ > 1.197),
@@ -841,15 +837,9 @@ satisfy the balance.  "Clamped at T_gas" below means T_gas ≥ T_rad.
   (`ARCHE_GRAIN_BALANCE_*`, default `emitter_field`).
 * The HDF5 root attribute `grain_balance` records a value other than `tgas_field`
   with its balance and source, the default `emitter_field` included.  It is not
-  written for `tgas_field`, so a run with `tgas_field` keeps the attribute set of
-  earlier versions; a missing attribute means `tgas_field`.  For any other value,
+  written for `tgas_field`; a missing attribute means `tgas_field`.  For any other value,
   if writing the attribute or closing the file fails, the run removes the file and
   exits with code 1.  The output file name does not change.
-* The default is `emitter_field`.  `tgas_field`, the default before, stays
-  selectable (`METAL_GRAIN_BALANCE=tgas_field`): with it a run gives the output
-  that it gave before `emitter_field` became the default, bit for bit.  Other
-  changes of the same release change the output as well (see the
-  [release notes](release_notes.md)).
 
 ### Photon reverse field (`METAL_PHOTO_REVERSE_FIELD`)
 
@@ -861,16 +851,17 @@ reverse in an internal radiation field:
 
 | Value | Reverse coefficient |
 |---|---|
-| `tgas` (the default before `mix`) | (1 − e^−τ) k_f(T_gas) K(T_gas) |
+| `tgas` | (1 − e^−τ) k_f(T_gas) K(T_gas) |
 | `mix` (default) | (1 − e^−τ) [w_gas k_f(T_gas) K(T_gas) + w_gr R_gr], with R_gr = k_f(T_gr) K(T_gr) for T_gr ≥ T_gas and R_gr = min[k_f(T_gr) K(T_gr), k_f(T_gas) K(T_gas)] for T_gr < T_gas |
 
 k_f is the forward coefficient, K the equilibrium constant, τ the continuum optical
-depth over the Jeans length (gas plus grain Planck-mean opacity), and w_gr = κ_d /
+depth of the cooling (gas plus grain Planck-mean opacity, on the column `cnt_column`,
+here ρλ_J/2), and w_gr = κ_d /
 (κ_gas + κ_d) = 1 − w_gas with the opacities of the grain energy balance above.  In
 thin gas the reverse is proportional to τ with either value.
 
 * `tgas` is a field (1 − e^−τ) B_ν(T_gas), as in Nakauchi, Omukai & Susa 2021
-  (MNRAS 502, 3394, eq. 9, p. 3396), and the field of earlier versions.  Where the grains dominate the opacity no term of the
+  (MNRAS 502, 3394, eq. 9, p. 3396).  Where the grains dominate the opacity no term of the
   model emits B_ν(T_gas).
 * `mix` replaces B_ν(T_gas) by the source function of what emits,
   [κ_gas B_ν(T_gas) + κ_d B_ν(T_gr)] / (κ_gas + κ_d), the source function of the
@@ -910,14 +901,11 @@ thin gas the reverse is proportional to τ with either value.
 * The HDF5 root attribute `photo_reverse_field` is written only for `mix` (the
   default); a missing attribute means `tgas`.  If writing it or closing the file
   fails, the run removes the file and exits with code 1.
-* The default is `mix`.  `tgas`, the default before, stays selectable
-  (`METAL_PHOTO_REVERSE_FIELD=tgas`).  Other changes of the same release change the
-  output as well (see the [release notes](release_notes.md)).
 
 ### Water-chain ion reactions (`METAL_WATER_CHAIN_RATES`)
 
 `rate22` replaces the coefficients of the three H₂ + ion steps of the water chain
-with the values of the UMIST RATE22 file; `default` keeps the earlier values.  The
+with the values of the UMIST RATE22 file.  The
 names are case-insensitive; any other value stops the run with exit code 1 before
 the first step.  `run_collapse.sh` checks the value only when it runs the metal
 network: with `--no-metal` the variable is not read and not checked.
@@ -931,8 +919,7 @@ network: with `--no-metal` the variable is not read and not checked.
 * Each expression is applied at every temperature, also outside the range of
   its entry (no clamp).  This is an approximation.
 * The reverse coefficients follow from detailed balance.  Every other
-  coefficient is unchanged bit for bit; `default` leaves the output unchanged
-  bit for bit.
+  coefficient is the same with either value.
 * Builds that read it: `metal_collapse` and `arche_collapse_metal_minimal` (the
   compact network keeps the three reactions), with either `METAL_INTEGRATOR`.
   `metal_chem` does not read it: it always uses `default` and stops with exit code
@@ -947,7 +934,7 @@ network: with `--no-metal` the variable is not read and not checked.
 The three-level fine-structure cooling of O I (63, 145 and 44 µm) and C I (609, 370
 and 230 µm) uses collision coefficients for H, H₂ and electrons.  Five variables
 choose them (`ChemParams::fs_coef`, case-insensitive values; the first is the
-default and keeps the earlier expressions bit for bit):
+default):
 
 | Variable | Values | Coefficients |
 |---|---|---|
@@ -1185,7 +1172,7 @@ Run from the project root.
 | `--common-yhd` | VALUE | from config (`COMMON_YHD`) | Shared initial HD fraction |
 | `--common-yhe` | VALUE | from config (`COMMON_YHE`), else `8.33e-2` | Shared initial He/H number ratio (`PRIM_YHE`, `METAL_YHE`) |
 | `--common-mass-per-h` | NAME | from config (`COMMON_MASS_PER_H`), else `constant` | Mass per H nucleus for both runs: `constant` or `composition` (see `PRIM_MASS_PER_H`).  `--prim-mass-per-h` / `--metal-mass-per-h` set one side only |
-| `--common-h2heat-ncr` | NAME | from config (`COMMON_H2HEAT_NCR`), else `cascade` | Critical density of the H₂ formation heating for both runs (`PRIM_H2HEAT_NCR`, `METAL_H2HEAT_NCR`): `cascade`, `omukai2000` (the default before), `lique2015`, `lique2015_extrap`, `lique2015_l20`.  `--prim-h2heat-ncr` / `--metal-h2heat-ncr` set one side only.  See [H2 formation heating](#h2-formation-heating-prim_h2heat_ncr-metal_h2heat_ncr) |
+| `--common-h2heat-ncr` | NAME | from config (`COMMON_H2HEAT_NCR`), else `cascade` | Critical density of the H₂ formation heating for both runs (`PRIM_H2HEAT_NCR`, `METAL_H2HEAT_NCR`): `cascade`, `omukai2000`, `lique2015`, `lique2015_extrap`, `lique2015_l20`.  `--prim-h2heat-ncr` / `--metal-h2heat-ncr` set one side only.  See [H2 formation heating](#h2-formation-heating-prim_h2heat_ncr-metal_h2heat_ncr) |
 | `--common-h2heat-cascade-split`, `-grain`, `-grain-weights`, `-highv`, `-rot`, `-xrot`, `-lowt` | NAME | from config (`COMMON_H2HEAT_CASCADE_*`) | Sub-options of `cascade` (`*_H2HEAT_CASCADE_SPLIT`, …) for both runs; `-grain` and `-grain-weights` go to the metal run only.  `--prim-…` / `--metal-…` override one side |
 | `--common-lw-spectrum` | NAME | from config (`COMMON_LW_SPECTRUM`), else `flat` | Spectral shape of the H⁻ photodetachment for both runs (`PRIM_LW_SPECTRUM`, `METAL_LW_SPECTRUM`): `flat`, `powerlaw`, `blackbody`.  `--prim-lw-spectrum` / `--metal-lw-spectrum` set one side only.  See [LW spectrum](#lw-spectrum-prim_lw_spectrum-metal_lw_spectrum) |
 | `--common-lw-tbb` | VALUE | from config (`COMMON_LW_TBB`) | Black-body temperature [K] of `blackbody` for both runs (`PRIM_LW_TBB`, `METAL_LW_TBB`).  `--prim-lw-tbb` / `--metal-lw-tbb` set one side only |
@@ -1220,7 +1207,7 @@ Run from the project root.
 | `--prim-yhd` | VALUE | `4e-10` | Primordial initial HD fraction |
 | `--prim-yhe` | VALUE | `8.33e-2` | Primordial initial He/H number ratio (`PRIM_YHE`) |
 | `--prim-mass-per-h` | NAME | `constant` | Primordial mass per H nucleus (`PRIM_MASS_PER_H`) |
-| `--prim-h2heat-ncr` | NAME | from config (`PRIM_H2HEAT_NCR` or `COMMON_H2HEAT_NCR`), else `cascade` | Primordial critical density of the H₂ formation heating (`PRIM_H2HEAT_NCR`): `cascade`, `omukai2000` (the default before) or another value of `PRIM_H2HEAT_NCR` |
+| `--prim-h2heat-ncr` | NAME | from config (`PRIM_H2HEAT_NCR` or `COMMON_H2HEAT_NCR`), else `cascade` | Primordial critical density of the H₂ formation heating (`PRIM_H2HEAT_NCR`): `cascade`, `omukai2000` or another value of `PRIM_H2HEAT_NCR` |
 | `--prim-lw-spectrum`, `--prim-lw-tbb` | NAME, VALUE | `flat`, — | Primordial spectral shape of the H⁻ photodetachment and black-body temperature [K] (`PRIM_LW_SPECTRUM`, `PRIM_LW_TBB`) |
 | `--prim-abundance-set` | VALUE | from config (`PRIM_ABUNDANCE_SET` or `COMMON_ABUNDANCE_SET`) | Primordial abundance preset (`solar`, `default`, `alpha-enhanced`) |
 | `--prim-xnh0` | VALUE | from config (`PRIM_XNH0` or `COMMON_XNH0`) | Primordial initial H number density [cm⁻³] |
@@ -1238,10 +1225,10 @@ Run from the project root.
 | `--metal-yhd` | VALUE | `4e-10` | Metal-grain initial HD fraction |
 | `--metal-yhe` | VALUE | `8.33e-2` | Metal-grain initial He/H number ratio (`METAL_YHE`) |
 | `--metal-mass-per-h` | NAME | `constant` | Metal-grain mass per H nucleus (`METAL_MASS_PER_H`) |
-| `--metal-h2heat-ncr` | NAME | from config (`METAL_H2HEAT_NCR` or `COMMON_H2HEAT_NCR`), else `cascade` | Metal-grain critical density of the H₂ formation heating (`METAL_H2HEAT_NCR`): `cascade`, `omukai2000` (the default before) or another value of `PRIM_H2HEAT_NCR` |
+| `--metal-h2heat-ncr` | NAME | from config (`METAL_H2HEAT_NCR` or `COMMON_H2HEAT_NCR`), else `cascade` | Metal-grain critical density of the H₂ formation heating (`METAL_H2HEAT_NCR`): `cascade`, `omukai2000` or another value of `PRIM_H2HEAT_NCR` |
 | `--metal-lw-spectrum`, `--metal-lw-tbb` | NAME, VALUE | `flat`, — | Metal-grain spectral shape of the H⁻ photodetachment and black-body temperature [K] (`METAL_LW_SPECTRUM`, `METAL_LW_TBB`) |
-| `--metal-grain-balance` | NAME | from config (`METAL_GRAIN_BALANCE`), else `emitter_field` | Energy balance of the grain temperature (`METAL_GRAIN_BALANCE`): `emitter_field`, `tgas_field` (the default before).  See [Grain energy balance](#grain-energy-balance-metal_grain_balance) |
-| `--metal-photo-reverse-field` | NAME | from config (`METAL_PHOTO_REVERSE_FIELD`), else `mix` | Radiation field of the photon-emitting reverse reactions (`METAL_PHOTO_REVERSE_FIELD`): `mix`, `tgas` (the default before).  See [Photon reverse field](#photon-reverse-field-metal_photo_reverse_field) |
+| `--metal-grain-balance` | NAME | from config (`METAL_GRAIN_BALANCE`), else `emitter_field` | Energy balance of the grain temperature (`METAL_GRAIN_BALANCE`): `emitter_field`, `tgas_field`.  See [Grain energy balance](#grain-energy-balance-metal_grain_balance) |
+| `--metal-photo-reverse-field` | NAME | from config (`METAL_PHOTO_REVERSE_FIELD`), else `mix` | Radiation field of the photon-emitting reverse reactions (`METAL_PHOTO_REVERSE_FIELD`): `mix`, `tgas`.  See [Photon reverse field](#photon-reverse-field-metal_photo_reverse_field) |
 | `--metal-water-chain-rates` | NAME | from config (`METAL_WATER_CHAIN_RATES`), else `default` | Coefficients of reactions 348, 377, 410 (`METAL_WATER_CHAIN_RATES`): `default`, `rate22`.  See [Water-chain ion reactions](#water-chain-ion-reactions-metal_water_chain_rates) |
 | `--metal-oi-h-coef` | NAME | from config (`METAL_OI_H_COEF`), else `abrahamsson2007` | O I fine-structure coefficients for H (`METAL_OI_H_COEF`): `abrahamsson2007`, `lique2018`, `lique2018_lamda`, `vieira2017`.  See [O I and C I fine-structure collision coefficients](#o-i-and-c-i-fine-structure-collision-coefficients) |
 | `--metal-ci-h-coef` | NAME | from config (`METAL_CI_H_COEF`), else `abrahamsson2007` | C I fine-structure coefficients for H (`METAL_CI_H_COEF`): `abrahamsson2007`, `yan2023` |
@@ -1309,7 +1296,7 @@ Policy:
 | `COMMON_YHD` | Shared initial HD fraction |
 | `COMMON_YHE` | Shared initial He/H number ratio (default 8.33e-2) |
 | `COMMON_MASS_PER_H` | Mass per H nucleus for both runs (`PRIM_MASS_PER_H`, `METAL_MASS_PER_H`): `constant` (default) or `composition` |
-| `COMMON_H2HEAT_NCR` | Critical density of the H₂ formation heating for both runs (`PRIM_H2HEAT_NCR`, `METAL_H2HEAT_NCR`): `cascade` (default), `omukai2000` (the default before) or another value of `PRIM_H2HEAT_NCR`; `PRIM_H2HEAT_NCR` / `METAL_H2HEAT_NCR` set one run |
+| `COMMON_H2HEAT_NCR` | Critical density of the H₂ formation heating for both runs (`PRIM_H2HEAT_NCR`, `METAL_H2HEAT_NCR`): `cascade` (default), `omukai2000` or another value of `PRIM_H2HEAT_NCR`; `PRIM_H2HEAT_NCR` / `METAL_H2HEAT_NCR` set one run |
 | `COMMON_H2HEAT_CASCADE_SPLIT`, `_GRAIN`, `_GRAIN_WEIGHTS`, `_HIGHV`, `_ROT`, `_XROT`, `_LOWT` | Shared sub-options of `cascade` (`PRIM_H2HEAT_CASCADE_*`, `METAL_H2HEAT_CASCADE_*` set one run); `_GRAIN` and `_GRAIN_WEIGHTS` apply to the metal run only |
 | `COMMON_LW_SPECTRUM`, `COMMON_LW_TBB` | Spectral shape of the H⁻ photodetachment (`flat` default, `powerlaw`, `blackbody`) and black-body temperature [K] for both runs; `PRIM_LW_*` / `METAL_LW_*` set one run |
 | `COMMON_ABUNDANCE_SET` | Shared abundance preset (`solar`, `default`, `alpha-enhanced`) |
@@ -1322,8 +1309,8 @@ Policy:
 | `COMMON_XNH_STOP` | Shared stop threshold for nH |
 | `COMMON_CR_ATTEN_COL_DENS` | Shared CR attenuation column density scale |
 | `COMMON_CHEM_TABLE` | Default chemistry table (HDF5) used when per-network values are unset |
-| `METAL_GRAIN_BALANCE` | Energy balance of the grain temperature: `emitter_field` (default), `tgas_field` (the default before) |
-| `METAL_PHOTO_REVERSE_FIELD` | Radiation field of the photon-emitting reverse reactions: `mix` (default), `tgas` (the default before) |
+| `METAL_GRAIN_BALANCE` | Energy balance of the grain temperature: `emitter_field` (default), `tgas_field` |
+| `METAL_PHOTO_REVERSE_FIELD` | Radiation field of the photon-emitting reverse reactions: `mix` (default), `tgas` |
 | `METAL_WATER_CHAIN_RATES` | Coefficients of reactions 348, 377, 410: `default` (default), `rate22` |
 | `METAL_OI_H_COEF`, `METAL_CI_H_COEF`, `METAL_FS_H2_COEF`, `METAL_FS_ELECTRON_COEF`, `METAL_FS_HE` | O I / C I fine-structure collision coefficients: `abrahamsson2007`, `abrahamsson2007`, `rule`, `proton`, `off` (the defaults).  See [O I and C I fine-structure collision coefficients](#o-i-and-c-i-fine-structure-collision-coefficients) |
 

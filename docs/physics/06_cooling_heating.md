@@ -560,7 +560,8 @@ of the models without grains; `cnt_thin_abund` and `cnt_cool_abund` in
 of the grain models) is the form above. The option replaces
 $`\Lambda_\mathrm{gas}`$ by the optically thin emission of six processes at the
 cell's abundances (Matsukoba et al. 2019, hereafter M19, Appendix A.1, eqs.
-A1–A4, Tables A1–A2):
+A1–A4, Tables A1–A2). The sum uses all six processes. The polynomial applies
+to the three fitted rows of Table 6.5.
 
 ```math
 \Lambda_\mathrm{thin} = \frac{4\pi}{\rho}\sum_i f_i(T)\, n(\mathrm{A}_i)\, n(\mathrm{B}_i),
@@ -571,22 +572,72 @@ A1–A4, Tables A1–A2):
 ```
 
 Table 6.5: densities and coefficients $`a_{i,k}`$ of the six emission processes
-(M19, Tables A1–A2).
+(M19, Tables A1–A2). "Absorption integral": $`f_i`$ follows from the absorption
+coefficient, below, and M19's coefficients are not used.
 
 | process | $`n(\mathrm{A}) n(\mathrm{B})`$ | $`a_0`$ | $`a_1`$ | $`a_2`$ | $`a_3`$ | $`a_4`$ |
 |---|---|---|---|---|---|---|
 | H free–bound (H⁺ + e → H + γ) | $`n_{\mathrm{H^+}} n_e`$ | −22.410 | −0.51833 | 2.3058×10⁻³ | 0 | 0 |
 | H⁻ free–bound (H + e → H⁻ + γ) | $`n_\mathrm{H} n_e`$ | −31.211 | 1.1678 | −3.0473×10⁻² | 0 | 0 |
-| H⁻ free–free | $`n_\mathrm{H} n_e`$ | −38.564 | 3.4681 | −0.17880 | 0 | 0 |
+| H⁻ free–free | $`n_\mathrm{H} n_e`$ | absorption integral | — | — | — | — |
 | H free–free | $`n_{\mathrm{H^+}} n_e`$ | −28.030 | 0.54235 | −5.3291×10⁻³ | 0 | 0 |
-| H₂–H₂ CIE | $`n_{\mathrm{H_2}}^2`$ | 75.232 | −144.87 | 65.126 | −12.304 | 0.84166 |
-| H₂–He CIE | $`n_{\mathrm{H_2}} n_\mathrm{He}`$ | 87.458 | −164.12 | 75.157 | −14.482 | 1.0120 |
+| H₂–H₂ CIE | $`n_{\mathrm{H_2}}^2`$ | absorption integral | — | — | — | — |
+| H₂–He CIE | $`n_{\mathrm{H_2}} n_\mathrm{He}`$ | absorption integral | — | — | — | — |
 
-M19 obtain $`f_i`$ by integrating the emissivities (their eqs. A1–A2) over
-10⁻³–10² eV and fit them for 500 K < T < 2×10⁴ K (H⁻ free–free: 900 K–2×10⁴ K)
+For H⁻ free–free and the two collision-induced processes ARCHE integrates the
+absorption coefficient $`\alpha_{i,\nu}`$ per pair [cm⁵] of the opacity below
+(Table 6.6): $`k_{\rm B}T k_\lambda`$ with John (1988), eq. 6, Tables 3a and 3b
+($`k_\lambda`$ per H atom and unit electron pressure), and the HITRAN CIA
+coefficients. These processes emit and absorb by the same transitions between
+states assumed in thermal equilibrium at $`T`$ (velocities, H₂ levels), so Kirchhoff's
+law holds for each pair at any abundances. With $`B_\nu`$ the Planck function,
+
+```math
+f_i(T) = \int \alpha_{i,\nu} B_\nu(T)\,d\nu
+= \frac{\sigma_{\rm SB}T^4}{\pi}\langle \alpha_i\rangle_{\rm P}.
+```
+
+The means are the same tabulated functions as for absorption below. Thus the
+thin emission of each pair equals $`4\sigma_{\rm SB}T^4\kappa_{\mathrm{P},i}`$
+at the cell's abundances.
+
+The coefficients of John (1988) and of the CIA tables already include stimulated
+emission. M19 eqs. A2 and A5 apply $`1-e^{-x}`$ to a cross section without it;
+with a net coefficient the factor enters twice and the emission is too low. For H⁻
+free–free this reproduces M19's fit. For the CIE it is an inference: M19's fits lie
+below the Planck means of the tables of their source, Borysow et al. (1997), by a
+factor that grows with T, and a second factor $`1-e^{-x}`$ removes the trend.
+
+John's fit holds for $`\theta = 5040\,\mathrm{K}/T = 0.5`$–3.6 (1400–10 080 K).
+Outside, emission and absorption use the same continuation (ARCHE choices;
+`hm_ff_theta_powers`). Below 1400 K it is the 1400 K coefficient times a power of θ,
+
+```math
+k_\lambda(T) = k_\lambda(1400\,\mathrm{K})\left(\frac{\theta}{3.6}\right)^{1/2}.
+```
+
+This is the scaling for a constant e–H cross section, the low-energy limit of s-wave
+scattering: at $`h\nu \ll k_{\rm B}T`$ the emissivity goes as
+$`n_\mathrm{H} n_e\langle v^3\rangle \propto T^{3/2}`$ and $`B_\nu \propto T\nu^2`$, so the net
+absorption coefficient goes as $`T^{1/2}\lambda^2`$ and, per unit electron pressure, as
+$`T^{-1/2}`$. Its use at $`h\nu \gtrsim k_{\rm B}T`$ is an approximation. The polynomial itself
+cannot be continued there: its terms alternate in sign and it grows as $`\theta^{3.5}`$.
+Above 10 080 K the polynomial is evaluated at the actual θ, where it stays positive;
+M19's fit follows the same continuation up to 2×10⁴ K.
+
+The CIA data cover 200–2992 K (H₂–H₂) and 200–9463 K (H₂–He). Outside, emission and
+absorption both use the spectrum of the nearest temperature of the data (an ARCHE
+choice). Above 2992 K the H₂–H₂ coefficient therefore misses the rise with temperature
+that Borysow et al. (2001) calculate up to 7000 K. Under `abundances_tau`, where this
+process dominates thick gas, the error of $`\langle\alpha_i\rangle_{\rm P}`$ cancels
+between the emission and $`\kappa_\mathrm{P}`$ of the depth, and that of
+$`\kappa_\mathrm{R}`$ remains; under `abundances` the depth is the table's and nothing cancels.
+
+For the three fitted rows M19 obtain $`f_i`$ by integrating the emissivities (their eqs. A1–A2) over
+10⁻³–10² eV and fit them for 500 K < T < 2×10⁴ K
 to within a few percent; the cross-sections are those of Rybicki & Lightman
-(1979; H free–bound), John (1988; H⁻ and H free–free, H⁻ free–bound) and
-Borysow et al. (1997; CIE). Outside the fitted range ARCHE continues
+(1979; H free–bound) and John (1988; H free–free, H⁻ free–bound).
+Outside the fitted range ARCHE continues
 $`\log_{10} f_i`$ linearly in $`\log_{10} T`$ with the fit's slope at the
 nearer edge, so that $`f_i`$ and its derivative are continuous. With
 $`\kappa_\mathrm{eff} = \Lambda_\mathrm{thin}/(4\sigma_\mathrm{SB}T^4)`$, the
@@ -608,9 +659,10 @@ and the photon factor $`1 - e^{-\tau_\mathrm{cont}}`$ of the reverse rates
 recombination to the ground state, whose photons case B (reaction 2 of
 Chapter 3) assumes absorbed on the spot. He, D and Li continua are not
 included. For molecular gas (y(H₂) = 0.5, y(He) = 0.082 per H nucleus) at
-1000–2000 K and n_H = 10¹⁴–10¹⁸ cm⁻³, $`\kappa_\mathrm{eff}`$ is 0.99–1.16
-times the table's $`\kappa_\mathrm{gas}`$ except at 2000 K and 10¹⁴ cm⁻³, where
-it is 1.50 because the table's LTE gas is partly dissociated.
+1000–2000 K and n_H = 10¹⁴–10¹⁸ cm⁻³, $`\kappa_\mathrm{eff}`$ is 1.01–1.19
+times the table's $`\kappa_\mathrm{gas}`$ where T ≤ 1800 K or n_H ≥ 10¹⁵ cm⁻³. In the
+remaining corner it rises to 1.58 (2000 K, 10¹⁴ cm⁻³) because the table's LTE gas is
+partly dissociated.
 Below n_H = 10¹³ cm⁻³ the chemistry heat charges 13.6 eV per ionization and
 returns nothing on net recombination (§6.2.6), so it already removes the binding
 energy that the H free–bound photons carry. There the H free–bound term is
@@ -672,21 +724,23 @@ Table 6.6: absorbers and cross sections of the opacity.
 | 2 H⁻ bound-free | n(H⁻) | John (1988) eq. 4, λ₀ = 1.6419 µm |
 | 3 H⁻ free-free | n(H) n(e) | John (1988) eq. 6, Tables 3a/3b (stimulated emission included) |
 | 4 H free-free | n(H⁺) n(e) | $`3.692\times10^{8}(1-e^{-x})T^{-1/2}\nu^{-3}`$ cm⁵ (Rybicki & Lightman 1979, eq. 5.18b, $`g_\mathrm{ff}=1`$) |
-| 5, 6 H₂–H₂, H₂–He CIA | n(H₂)², n(H₂) n(He) | HITRAN CIA (Karman et al. 2019; Abel et al. 2011, 2012), tabulated by `tools/python/gen_gas_opacity_cia.py` |
+| 5, 6 H₂–H₂, H₂–He CIA | n(H₂)², n(H₂) n(He) | HITRAN CIA (Karman et al. 2019; Abel et al. 2011, 2012; stimulated emission included), tabulated by `tools/python/gen_gas_opacity_cia.py` |
 | 7, 8 H, H₂ Rayleigh | n(H), n(H₂) | Kurucz (1970); Dalgarno & Williams (1962); λ ≥ 1300 Å |
 | 9 Thomson | n(e) | σ_T |
 
-Processes 1–6 carry the stimulated-emission factor $`1 - e^{-x}`$, $`x = h\nu/kT`$
-(M19 eq. A5); 7–9 enter the Rosseland mean only. The frequency integrals are a
+The absorption of processes 1–6 is net of stimulated emission: the factor
+$`1 - e^{-x}`$, $`x = h\nu/kT`$ (M19 eq. A5), multiplies the cross sections of 1 and 2,
+is written out in 4 and is already part of the coefficients of 3, 5 and 6, which are not
+multiplied by it again. Processes 7–9 enter the Rosseland mean only. The frequency integrals are a
 64-node trapezoid in $`\ln x`$ over $`10^{-2} \le x \le 10^{2}`$ (M19's range;
 within 0.017 dex of 4000 nodes at LTE abundances), the Planck term of the H
 bound-free edge in closed form ($`\sigma_0 x_0^3 e^{-x_0}/(\pi^4/15)`$) and its
 Rosseland term averaged over the node cell that the edge crosses, so that both means
 are continuous in T (≤ 3×10⁻³ dex per 10⁻⁴ dex in T at 300–5×10⁴ K). ARCHE
 choices outside the data: John's free-free fit (0.1823–∞ µm, θ = 5040 K/T = 0.5–3.6)
-is continued as λ³ below 0.1823 µm and at θ = 0.5 above 10 080 K, and its two tables
+is continued as λ³ below 0.1823 µm and outside its range of θ as in §6.1.7, and its two tables
 are blended linearly over 0.3445–0.3845 µm; the CIA spectra are clamped to the data's
-temperatures (H₂–H₂ 200–2992 K, H₂–He 200–9461 K) at the actual wavenumbers, go as
+temperatures (H₂–H₂ 200–2992 K, H₂–He 200–9463 K) at the actual wavenumbers, go as
 ν̃² below 20 cm⁻¹ and vanish above the data (10 000 and 20 000 cm⁻¹). The excited
 levels of H (Balmer, Paschen, … continua) are not included: the Planck mean of
 process 1 equals M19's H free-bound emission fit by Kirchhoff's law within 1 % at
@@ -722,10 +776,10 @@ below 10⁻⁴.
 The photon factor of the photo reverses (Chapter 3, reaction coefficient
 $`k_\mathrm{f}K(1 - e^{-\tau})`$, `field_dilution`) takes the local field
 $`J_\nu = (1 - e^{-\tau_\mathrm{P}})\,S_\nu`$ with a grey source function
-$`S = B\,\kappa_\mathrm{P,em}/\kappa_\mathrm{P}`$:
+$`S = B\,\kappa_\mathrm{P,em}/\kappa_\mathrm{P}`$, on the column $`\rho L`$ above:
 
 ```math
-1 - e^{-\tau_\mathrm{ph}} = \min\!\left[1,\ \left(1 - e^{-\kappa_\mathrm{P}\rho\lambda_\mathrm{J}/2}\right)\frac{\kappa_\mathrm{P,em}}{\kappa_\mathrm{P}}\right],
+1 - e^{-\tau_\mathrm{ph}} = \min\!\left[1,\ \left(1 - e^{-\kappa_\mathrm{P}\rho L}\right)\frac{\kappa_\mathrm{P,em}}{\kappa_\mathrm{P}}\right],
 ```
 
 $`\kappa_\mathrm{P,em}`$ the Planck mean of the emission at the abundances by
@@ -735,7 +789,7 @@ $`n(\mathrm{H^+})n(e)K_\mathrm{H}(T)`$ (Saha factors of M19 eq. A9: $`z_\mathrm{
 z_\mathrm{H^+} = 1`$, $`z_\mathrm{H} = z_e = 2`$, χ = 0.7551 and 13.598 eV). At LTE
 abundances $`\kappa_\mathrm{P,em} = \kappa_\mathrm{P}`$ (within 5×10⁻³) and the factor
 is $`1 - e^{-\tau_\mathrm{P}}`$; in thin gas it is
-$`\kappa_\mathrm{P,em}\rho\lambda_\mathrm{J}/2`$, the photons the gas emits, whatever
+$`\kappa_\mathrm{P,em}\rho L`$, the photons the gas emits, whatever
 the absorbers' abundances. The cap keeps $`J \le B`$. With
 $`1 - e^{-\tau_\mathrm{cont}}`$ itself, H⁻ above its Saha value would raise the field with
 its absorption alone. Limitation: one source function for every photo reverse, not
@@ -744,11 +798,11 @@ the departure of each reaction at its own threshold.
 Checks (`tests/gas_mean_opacity.cc`): [a] per process, the Planck mean against M19's
 emission fits by Kirchhoff's law: H⁻ bound-free within 3.5 % (1000–20 000 K), H
 free-free within 1 %, H bound-free within 1 %, H₂–H₂ within 4 % (1000–2000 K), H₂–He
-within 30 % (HITRAN against Borysow et al. 1997). The H⁻ free-free mean is 1.59–1.68
-times M19's fit at 1000–7000 K; the ratio is π²/6 = 1.645 for a ν⁻² coefficient, as
-if the stimulated-emission factor were applied twice in the fit (an interpretation;
-`cnt_thin_abund` keeps the fit). [b] At LTE abundances (M19's Saha relations, z_H₂ a
-level sum) M19 Tables A3–A4 at log T = 2.7–4.2 and log ρ = −16 … −6 are reproduced
+within 30 % (the emission does not use M19's CIE fits). The H⁻ free-free mean is 1.59–1.63
+times M19's fit at 1500–20 000 K, because the fit applies the stimulated-emission factor
+twice; the ratio is π²/6 = 1.645 for a ν⁻² coefficient.
+[b] At LTE abundances (M19's Saha relations, z_H₂ a level sum)
+M19 Tables A3–A4 at log T = 2.7–4.2 and log ρ = −16 … −6 are reproduced
 within 0.06 dex in $`\kappa_\mathrm{P}`$ and 0.05 dex in $`\kappa_\mathrm{R}`$ at
 log T ≥ 3.5; below, $`\kappa_\mathrm{R}`$ is up to 0.44 dex higher (CIA windows at ρ
 = 10⁻¹⁶–10⁻¹², where the gas is thin). [c] At ARCHE's own LTE
@@ -774,6 +828,12 @@ their Gaunt factors nor the cut at n = 5 explain it. The table includes absorpti
 H₂⁺, H₂⁻ and He⁻ (LCS91 Table 7), which $`\kappa_\mathrm{P}`$ does not.
 The model itself uses only the ground level. The Planck mean of n = 2–5 is 0.19 times
 that of the ground level at every T (the sum of n⁻³).
+
+`tests/cont_emission_kirchhoff.cc` checks that the emission of H⁻ free–free and of the
+two CIE processes equals $`4\sigma_\mathrm{SB}T^4\kappa_\mathrm{P}`$ of the same pair at
+10–5×10⁵ K, that a second factor $`1-e^{-x}`$ reproduces M19's H⁻ free–free fit within 5 %
+at 1400–20 000 K, and that at 10–1400 K the H⁻ free–free emission is within 15 % of the
+low-energy limit with the e–H scattering lengths of Schwartz (1961, Fig. 4).
 
 The dust temperature
 $`T_\mathrm{gr}`$ solves the energy balance of the grains,
@@ -1144,7 +1204,7 @@ $`g\kappa_d`$, respectively. The rate kernel caps the sum of these dimensionless
 weights at one and keeps their ratio. The frequency-integrated field
 approaches the sum of the two emissions times $`\Sigma`$ at small column,
 where $`g\to\Sigma`$. The spectral emission mean determines the photon field.
-The fitted energy emissivities determine the escaping gas energy, including
+The thin energy emissivities determine the escaping gas energy, including
 the case-B kinetic energy term at low density.
 
 The gas source function uses the ratio of emissivity to absorption
@@ -1213,9 +1273,9 @@ gas Planck tables at $`T_{\rm gr}`$ with the cell's abundances. These tables
 also set the temperature-dependent material coefficients at $`T_{\rm gr}`$.
 For example, at $`T=400`$ K and $`T_{\rm gr}/T=0.1`$, the opacity divided by
 the two-temperature integral at the same photon temperature is about
-$`2.50\times10^3`$ for the H⁻ free–free continuation. The corresponding ratios are 1.20 for H₂–H₂ CIA and 0.93
+0.32 for H⁻ free–free. The corresponding ratios are 1.20 for H₂–H₂ CIA and 0.93
 for H₂–He CIA. At 3000 K and $`T_{\rm gr}/T=0.2`$, the three ratios are
-1.31, 0.53, and 0.15. The CIA ratios use the interpolated HITRAN
+0.53, 0.53, and 0.15. The CIA ratios use the interpolated HITRAN
 binary spectra. These ratios measure opacity error in each channel before
 applying the bounded absorption probability. For H⁻ free–free, the
 electron-pressure factor in John (1988, p. 191, eq. 6) uses the gas
@@ -1231,19 +1291,17 @@ The exchange coefficients omit ground-state H free–bound and bound–free
 at every density. This models local recycling of the ionizing photons
 by H. Below $`n_{\rm H}=10^{13}\,\mathrm{cm}^{-3}`$ the case-B kinetic term
 escapes through the gas energy fit. Above that threshold the high-density
-fit and net-ionization chemistry apply. The fitted gas escape and chemistry
+fit and net-ionization chemistry apply. The gas escape and chemistry
 still have their density threshold. The full gas spectral means set
 diffusion and photon-driven rates at every density.
 
-The separately fitted Matsukoba et al. (2019), p. 2616, Table A2 energy
-budget can differ from the spectral emission budget. The absorption fraction
-bounds the spectral contribution.
-Below the John fit's 1400 K lower bound, H⁻ free–free can give an
-exchange larger than the fitted loss. The M19 energy fit itself starts
-at 900 K.
+The gas energy fits of M19 Table A2 (H free–bound, H⁻ free–bound and H free–free) can
+differ from the spectral emission budget. H⁻ free–free and the CIE use the same
+integrals in both budgets.
+The absorption fraction bounds the spectral contribution.
 
 The gas and dust cooling rates carry $`+X`$ and $`-X`$, respectively. Escaping
-energy is the fitted gas emission times $`\beta_g[1-(T_{\rm rad}/T)^4]`$ plus
+energy is the thin gas emission times $`\beta_g[1-(T_{\rm rad}/T)^4]`$ plus
 $`4\sigma_{\rm SB}\beta_d\kappa_d(T_{\rm gr}^4-T_{\rm rad}^4)`$.
 The gas CMB term uses the emission-weighted coefficient of §6.1.7. The
 absorption correction would scale it by
@@ -1277,7 +1335,7 @@ records the law for mixture runs or an explicit step selection.
 ## References
 
 Abel et al. (2011, 2012); Abrahamsson et al. (2007); Amaral et al. (2019); Black
-(1981); Borysow et al. (1997); Burke & Hollenbach (1983); Cen (1992); Coppola et al.
+(1981); Borysow et al. (1997, 2001); Burke & Hollenbach (1983); Cen (1992); Coppola et al.
 (2011b); Dalgarno & Williams (1962); Ferland et al. (1992); Flower (1999); Fukushima
 et al. (2018, F18); Galli & Palla (1998, GP98, 2013); Glover (2015a, 2015b); Glover &
 Abel (2008, GA08); Hirano & Yoshida (2013, HY13); Hollenbach & McKee (1979, 1989);
@@ -1286,6 +1344,6 @@ Lenzuni et al. (1991, LCS91); Lipovka et al. (2005); Matsukoba et al. (2019, M19
 et al. (2018, 2019, N19, 2021, N21); Neufeld & Kaufman (1993); Neufeld et al. (1995);
 Omukai (2000, O00, 2001, O01); Omukai & Nishi (1998); Omukai et al. (2005, O05, 2010,
 O10); Rogers & Iglesias (1992); Roueff et al. (2019); Rybicki & Lightman (1979);
-Sadanari et al. (2021); Schöier et al. (2005); Semenov et al. (2003); Spitzer & Scott
+Sadanari et al. (2021); Schöier et al. (2005); Schwartz (1961); Semenov et al. (2003); Spitzer & Scott
 (1969); Takahashi et al. (1983); Yoshida et al. (2008). Full entries are in
 [references.md](references.md).

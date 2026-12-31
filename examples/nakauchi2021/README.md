@@ -24,20 +24,16 @@ full} = 42 collapses:
 
 ## Model choices
 
-The scripts use the default model choices of ARCHE. Three of them differ from those of
-ARCHE 2.0.1 (see [`docs/parameters.md`](../../docs/parameters.md)):
+The scripts use the default model choices of ARCHE
+([`docs/parameters.md`](../../docs/parameters.md)). Two of them replace an expression of
+the paper:
 
-| Choice | Default | 2.0.1 |
+| Choice | Default | Paper |
 |---|---|---|
-| H₂ formation heating, `METAL_H2HEAT_NCR` | `cascade` | `omukai2000` |
-| Grain energy balance, `METAL_GRAIN_BALANCE` | `emitter_field` | `tgas_field`, the balance of the paper (eq. 10) |
-| Photon reverse field, `METAL_PHOTO_REVERSE_FIELD` | `mix` | `tgas` |
+| Grain energy balance, `METAL_GRAIN_BALANCE` | `emitter_field` | `tgas_field` (eq. 10) |
+| Photon reverse field, `METAL_PHOTO_REVERSE_FIELD` | `mix` | `tgas` (eq. 9) |
 
-With the defaults T is higher by up to 0.2–0.5 dex at Z = 10⁻⁵–1 Z☉: at nₕ ≲ 10⁴ cm⁻³
-for Z ≥ 10⁻¹ Z☉, at 10³–10¹² cm⁻³ for lower Z. With ζ_ion = 10⁻¹⁵ s⁻¹ and
-Z = 10⁻⁵–10⁻⁴ Z☉ it is lower by up to 1 dex at nₕ ~ 1–10 cm⁻³.
-
-To use the choices of 2.0.1, uncomment them in `run_fig10.sh`, `run_fig11.sh` or
+To use those of the paper, uncomment them in `run_fig10.sh`, `run_fig11.sh` or
 `run_cr0_zscan.sh`.
 
 ## Ionization sources
@@ -92,7 +88,7 @@ The differences between reduced and full are for the plotted range, nₕ ≥ 1 c
 
 - **(a) T**: lower Z → hotter at nₕ ~ 10⁸–10¹¹ cm⁻³ (weaker dust cooling). Reduced and full
   agree within 0.05 dex, except at Z = 10⁻⁴ Z☉ near nₕ = 10¹¹ cm⁻³ (0.2 dex) and
-  with ζ_ion = 10⁻¹⁵ s⁻¹ at nₕ ≲ 10⁴ cm⁻³ (0.1 dex).
+  with cosmic rays at nₕ ≲ 10⁴ cm⁻³ (up to 0.2 dex, at 1 Z☉ and ζ_ion = 10⁻¹⁵ s⁻¹).
 - **(b) H₂/HD**: reduced and full agree within 0.1 dex, except with
   ζ_ion = 10⁻¹⁵ s⁻¹ at nₕ ~ 1 cm⁻³, where the reduced model has up to 0.2 dex more
   H₂ and 0.4 dex more HD.
@@ -197,13 +193,12 @@ of a sphere of diameter λ_J (the `B_cr` and `M_J` datasets).
 | 10⁻² | ≳ 10⁸ | 10^7.9 | 10^15.8 | ≳ 10³ | 10^2.6 |
 | 1 | ≳ 10⁸ | 10^8.0 | 10^15.1 | ≳ 10¹ | 10^0.0 |
 
-Densities are nₕ in cm⁻³ (g++ 11.4, Release, `-march=native`; icpx 2025.0 gives the
-same values). "Rm(B_crit) < 1 from" is the lowest nₕ where Rm at B = B_crit falls
+Densities are nₕ in cm⁻³. "Rm(B_crit) < 1 from" is the lowest nₕ where Rm at B = B_crit falls
 below 1. It is above 1 again at 10^7.3–10^8.0 and 10^8.5–10^9.4 for Z = 10⁻⁴ Z☉, at
 10^6.2–10^7.1 for 10⁻² Z☉ and at 10^2.0–10^2.9 for 1 Z☉, where Rm(B_crit) stays
 within a factor of ~4 of 1. The paper places the recoupling at nₕ ~ 10¹⁵–10¹⁷ cm⁻³. With ionization
 sources the dissipating band narrows or disappears as in the paper's middle and right
-columns (e.g. Z = 10⁻² Z☉: 10^12.9–10^15.7 at 10⁻¹⁷ s⁻¹, 10^15.1–10^15.7 at
+columns (e.g. Z = 10⁻² Z☉: 10^12.9–10^15.8 at 10⁻¹⁷ s⁻¹, 10^15.1–10^15.8 at
 10⁻¹⁵ s⁻¹; none at Z = 10⁻⁶ Z☉).
 
 ![Nakauchi2021 Fig.11 reproduction](../../docs/img/examples/nakauchi2021/fig11_reproduction.png)
