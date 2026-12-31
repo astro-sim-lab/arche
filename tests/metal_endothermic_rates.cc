@@ -9,6 +9,7 @@
 #include <exception>
 #include <memory>
 
+#include "half_jeans_column.h"
 #include "solve/chemistry.h"
 
 namespace {
@@ -39,7 +40,8 @@ Rates rates_at(const MetalGrainTable& table, double T) {
   p.H2 = 0.9;
   p.He = 8.33e-2;
   Rates rates{};
-  arche::compute_base_rates<Nakauchi2021>(1.0e14, T, 1.22, p, table, rates);
+  arche::compute_base_rates<Nakauchi2021>(1.0e14, T, 1.22, p, table, rates,
+                                          half_jeans_column(1.0e14, T, 1.22));
   return rates;
 }
 

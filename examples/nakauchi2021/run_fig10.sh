@@ -40,10 +40,9 @@ fi
 
 mkdir -p "${OUT}"
 export METAL_XNH_STOP=1e23 METAL_OUTPUT_STRIDE=20 METAL_OUTDIR="${OUT}"
-# The model choices are the defaults (docs/parameters.md).  For the choices of
-# 2.0.1 (the grain energy balance is that of the paper, eq. 10), uncomment:
-# export METAL_H2HEAT_NCR=omukai2000 METAL_GRAIN_BALANCE=tgas_field \
-#   METAL_PHOTO_REVERSE_FIELD=tgas
+# The model choices are the defaults (docs/parameters.md).  For the grain energy
+# balance (eq. 10) and the photon reverse field (eq. 9) of the paper, uncomment:
+# export METAL_GRAIN_BALANCE=tgas_field METAL_PHOTO_REVERSE_FIELD=tgas
 
 # The paper's runs at zeta_ion = 0 have no ionization source (Sect. 3.1):
 # switch off the long-lived radionuclide term there, which does not scale

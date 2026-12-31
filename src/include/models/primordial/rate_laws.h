@@ -949,9 +949,23 @@ inline double r119_Hp_LiH_to_H2p_Li(const PrimRateContext& c) {
          2.6e-10 * std::pow(c.T_K, 0.6) * std::exp(-400.0 / c.T_K);
 }
 
+// e- + Li++ -> Li+ + γ, as a function of T alone so the metal network
+// (reaction_metal.h, k_rxn[820]) evaluates the same law.
+//
+// Radiative plus dielectronic recombination, Lepp et al. (2002, J. Phys. B 35,
+// R57) Table 1 Nos. 11 and 12. No. 12 has the exp(-a3/T) form of note c of the
+// table (its mark is misprinted as 3): the capture excites the 1s electron of the
+// hydrogenic ion (1s-2p, 1.07e6 K), as in the fit of Badnell (2006, A&A 447, 389).
+// It vanishes below ~1e5 K, where radiative recombination sets the rate.
+inline double k_e_Lipp_to_Lip(double T_K) {
+  const double T300 = T_K / 300.0;
+  return 1.87e-11 * std::pow(T300, -0.641) * std::exp(-T_K / 1.76e6) +
+         5.34e-8 * std::pow(T300, -1.23) * exp_or_zero(-9.23e5 / T_K);
+}
+
 // k_rxn[120] e- + Li++ -> Li+ + γ
 inline double r120_e_Lipp_to_Lip(const PrimRateContext& c) {
-  return 5.34e-8 * std::pow(c.T300, -1.23) * std::exp(-c.T_K / 9.23e5);
+  return k_e_Lipp_to_Lip(c.T_K);
 }
 
 // k_rxn[121] e- + Li+++ -> Li++ + γ

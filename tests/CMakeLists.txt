@@ -159,6 +159,16 @@ add_test(NAME coupled_step_stall
          COMMAND coupled_step_stall
                  --out ${CMAKE_CURRENT_BINARY_DIR}/coupled_step_stall_out)
 
+# coverage_kink_root — CTest gate for backward-Euler steps whose root lies just below one
+# monolayer of water ice (n_H = 8.4e4 cm^-3, T = 49 K), closer to the kink of the
+# coverage than the difference step of the Jacobian.  Reads data/metal_grain.h5.  See
+# coverage_kink_root.cc.
+add_executable(coverage_kink_root coverage_kink_root.cc)
+target_link_libraries(coverage_kink_root PRIVATE arche::arche)
+target_compile_definitions(coverage_kink_root PRIVATE
+    METAL_CHEM_TABLE="${PROJECT_SOURCE_DIR}/data/metal_grain.h5")
+add_test(NAME coverage_kink_root COMMAND coverage_kink_root)
+
 # yhe_constant_reject_{prim,metal} — a He/H off the abundance set's together with
 # the constant mass per H nucleus (PRIM_YHE / METAL_YHE = 0.0789 and
 # *_MASS_PER_H = constant, the default) stops the collapse application before the
@@ -241,6 +251,11 @@ add_executable(gas_mean_opacity gas_mean_opacity.cc)
 target_link_libraries(gas_mean_opacity PRIVATE arche::arche)
 add_test(NAME gas_mean_opacity
          COMMAND gas_mean_opacity
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+add_executable(cont_emission_kirchhoff cont_emission_kirchhoff.cc)
+target_link_libraries(cont_emission_kirchhoff PRIVATE arche::arche)
+add_test(NAME cont_emission_kirchhoff COMMAND cont_emission_kirchhoff
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 # cont_escape_option — CTest gate for ChemParams::cont_escape (solve/integrator.h
@@ -452,6 +467,15 @@ add_executable(metal_fit_ranges metal_fit_ranges.cc)
 target_link_libraries(metal_fit_ranges PRIVATE arche::arche)
 add_test(NAME metal_fit_ranges
          COMMAND metal_fit_ranges
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+# metal_grain_rate_slots — CTest gate for the rate slot each grain-surface reaction row
+# reads.  Reads data/metal_grain.h5, hence WORKING_DIRECTORY.  See
+# metal_grain_rate_slots.cc.
+add_executable(metal_grain_rate_slots metal_grain_rate_slots.cc)
+target_link_libraries(metal_grain_rate_slots PRIVATE arche::arche)
+add_test(NAME metal_grain_rate_slots
+         COMMAND metal_grain_rate_slots
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 add_executable(metal_endothermic_rates metal_endothermic_rates.cc)
@@ -763,8 +787,9 @@ add_test(NAME photo_reverse_levels COMMAND photo_reverse_levels)
 
 # photo_reverse_thin — the photon reverses are proportional to the continuum depth
 # in thin gas, with no cut to 0 at a small depth: the reverse loop, the metal
-# kernels (Tgas and Mix) and the kernels without grains.  Reads data/primordial.h5
-# and data/metal_grain.h5.
+# kernels (Tgas and Mix) and the kernels without grains; the depth is on
+# ChemShielding::cnt_column in every model, and a zero column gives no photon reverse.
+# Reads data/primordial.h5 and data/metal_grain.h5.
 add_executable(photo_reverse_thin photo_reverse_thin.cc)
 target_link_libraries(photo_reverse_thin PRIVATE arche::arche)
 target_compile_definitions(photo_reverse_thin PRIVATE
@@ -839,4 +864,34 @@ add_executable(high_temperature_rates high_temperature_rates.cc)
 target_link_libraries(high_temperature_rates PRIVATE arche::arche)
 target_compile_options(high_temperature_rates PRIVATE ${ARCHE_CXX_CPU_FLAGS})
 add_test(NAME high_temperature_rates COMMAND high_temperature_rates
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+# Charge of every Saha state, counted with the composition table: see saha_charge_balance.cc.
+add_executable(saha_charge_balance saha_charge_balance.cc)
+target_link_libraries(saha_charge_balance PRIVATE arche::arche)
+target_compile_options(saha_charge_balance PRIVATE ${ARCHE_CXX_CPU_FLAGS})
+add_test(NAME saha_charge_balance COMMAND saha_charge_balance
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+# Saha composition of cold gas, and the switch to the network where it is not found:
+# see saha_low_temperature.cc.
+add_executable(saha_low_temperature saha_low_temperature.cc)
+target_link_libraries(saha_low_temperature PRIVATE arche::arche)
+target_compile_options(saha_low_temperature PRIVATE ${ARCHE_CXX_CPU_FLAGS})
+add_test(NAME saha_low_temperature COMMAND saha_low_temperature
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+# Reverses of the reactions that leave an excited H or D atom, in both full networks: see
+# deuterium_entrance_states.cc.
+add_executable(deuterium_entrance_states deuterium_entrance_states.cc)
+target_link_libraries(deuterium_entrance_states PRIVATE arche::arche)
+target_compile_options(deuterium_entrance_states PRIVATE ${ARCHE_CXX_CPU_FLAGS})
+add_test(NAME deuterium_entrance_states COMMAND deuterium_entrance_states
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+# Li2+ + e- -> Li+ + photon in both full networks: see li2p_recombination.cc.
+add_executable(li2p_recombination li2p_recombination.cc)
+target_link_libraries(li2p_recombination PRIVATE arche::arche)
+target_compile_options(li2p_recombination PRIVATE ${ARCHE_CXX_CPU_FLAGS})
+add_test(NAME li2p_recombination COMMAND li2p_recombination
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

@@ -72,7 +72,9 @@ k_\mathrm{rev} = \left(1 - e^{-\tau_\mathrm{cont}}\right) k_\mathrm{fwd} K_\math
 
 $`1 - e^{-\tau}`$ is evaluated as $`\tau - \tau^2/2`$ for
 $`\tau \le 10^{-3}`$, so $`k_\mathrm{rev} \propto \tau`$ in thin gas.
-$`\tau_\mathrm{cont}`$ is defined in Chapter 6.
+$`\tau_\mathrm{cont}`$ is taken on the column $`\rho L`$ of the continuum cooling
+(`ChemShielding::cnt_column`; Chapter 6, §§6.1.2 and 6.1.7), so the cooling and the photoprocesses
+of a cell see the same length; for $`\rho L = 0`$ the photoprocesses vanish.
 
 **Hydrogen entrance states.** Let $`b_n=x_n/x_n^{\rm LTE}`$, where $`x_n`$ is the
 fraction of neutral H in shell $`n`$. A forward branch of fraction $`f_n`$ that
@@ -86,23 +88,32 @@ The kernel solves local statistical equilibrium for five H shells at the
 current temperature and electron and neutral-H densities. It includes
 collisions, spontaneous and stimulated transitions, pumping by the external
 spectrum, and 2s two-photon decay. Line escape follows Omukai (2001, Appendix B) using a
-half-Jeans core radius, the local free-fall time and zero continuum absorption
+half-Jeans core radius (at the current temperature, whatever the columns the host
+passes), the local free-fall time and zero continuum absorption
 at the line. It neglects chemical injection into individual excited shells
 and time-dependent line transport. Grain extinction in the atomic lines
 and an external line spectrum distinct from the supplied continuum are
 outside this closure.
 
-For mutual neutralization (15), the adopted low-energy branching fractions
+For mutual neutralization (rows 15, 64, 65 and 82), the adopted low-energy branching fractions
 into shells 1, 2 and 3 are 0.000011, 0.025 and 0.974989. These approximate
 low-energy cross-section ratios, with the shell-2 fraction estimated near
-0.3 eV (Stenrup, Larson & Elander 2009). For dissociative recombination (17 and 36),
+0.3 eV (Stenrup, Larson & Elander 2009). For dissociative recombination (rows 17, 36 and 62),
 the model uses one excited H($`n=2`$) fragment, the low-energy, vibrationally cold ion
 approximation (van der Zande et al. 1996 for H₂⁺; Tanabe et al. 1994 for HeH⁺). The
 total forward coefficient and equilibrium partition
 functions retain the network's internal-state averaging. Accurate predictions
-for vibrationally excited ions require state-resolved rates. The H/D
-partition of excitation in isotope reactions remains uncertain. The
+for vibrationally excited ions require state-resolved rates. The
 chemistry energy equation continues to use the net species changes.
+
+The deuterium rows (62, 64, 65 and 82) take the fractions of the H rows and the
+populations $`b_n`$ of H also for the levels of D (an approximation: the Lyα line of D is
+less opaque than that of H, so in gas where H traps it the excited levels of D
+are populated less). In low-density gas both are far below LTE and the
+$`n = 1`$ term sets the weight of the neutralization rows. Without the weights
+D would act as a catalyst of the ionization of H in an external field that destroys H⁻:
+H + D → H⁺ + D⁻ or H⁻ + D⁺ (the reverses of rows 65 and 82), charge exchange with H
+(D⁻ + H → D + H⁻, D⁺ + H → D + H⁺) and H⁻ + γ → H + e return D and leave H⁺ + e.
 
 **Photon reverse of case-B recombination** (`ChemParams::photo_reverse_levels`,
 default `populations`). Row 2 (H⁺ + e → H + γ) is case B, i.e. recombination
@@ -167,8 +178,8 @@ the outer radius changes $`f_n`$ by at most 3.4×10⁻⁴ (relative). At 3700 K
 $`f_4 = 0.108`$, $`f_5 = 0.079`$, $`f_{>5} = 0.416`$.
 
 The weight is evaluated with the populations of the current iterate and is
-held fixed in the Jacobian, as the entrance-state factors of rows 15, 17
-and 36.
+held fixed in the Jacobian, as the entrance-state factors of rows 15, 17,
+36, 62, 64, 65 and 82.
 
 ### 3.1.3 Interpolation between the v = 0 and LTE limits
 
@@ -220,7 +231,7 @@ balance.
 | Row of the forward reaction | Reverse reaction | Reverse rate coefficient (cm³ s⁻¹ or cm⁶ s⁻¹; T in K) |
 |---|---|---|
 | 8 (H⁻ + H → H₂ + e) | H₂ + e → H⁻ + H | interpolation (§3.1.3) between GA08 No. 23, $`2.7\times10^{-8} T^{-1.27} e^{-43000/T}`$ ($`v=0`$), and $`k_8 K_\mathrm{eq}`$ (LTE) |
-| 15, 17, 36 | ion-pair formation or associative ionization | entrance-state weighting (§3.1.2) |
+| 15, 17, 36, 62, 64, 65, 82 | ion-pair formation or associative ionization | entrance-state weighting (§3.1.2) |
 | 2 (H⁺ + e → H + γ, case B) | photoionization from $`n \ge 2`$ | $`(1-e^{-\tau})k_\mathrm{fwd}K_\mathrm{eq}\,W`$ (§3.1.2, `photo_reverse_levels = populations`) |
 | 19 (3H → H₂ + H) | H₂ + H → 3H | interpolation between GA08 No. 9 ($`v=0`$) and $`k_{19} K_\mathrm{eq}`$ (LTE) |
 | 12, 21, 37 (H₂ + e, H₂, He → 2H + …) | three-body H₂ formation | $`k_\mathrm{LTE} K_\mathrm{eq}`$ with the LTE branch of GA08 Nos. 8, 10, 11 |
@@ -455,7 +466,7 @@ recombination, RA radiative association.
 | 117 | H + LiH⁺ → H₂ + Li⁺ | Li17 | $`8.7\times10^{-10}T^{0.040}e^{T/5.92\times10^8}`$ | B11 No. 19 |
 | 118 | H + Li → LiH + γ | Li5 | $`4.0\times10^{-20}\exp[-T/4065 + (T/13193)^3]`$; §3.2.3 | B11 No. 3 |
 | 119 | H₂⁺ + Li → H⁺ + LiH | Li18 | $`6.3\times10^{-10}e^{-2553/T}`$ ($`T < 500`$ K), $`7.2\times10^{-14}T^{1.18}e^{-1470/T}`$ | B11 No. 9 |
-| 121 | Li²⁺ + e → Li⁺ + γ | Li19 | $`5.34\times10^{-8}T_{300}^{-1.23}e^{-T/9.23\times10^5}`$ | Lepp et al. (2002) |
+| 121 | Li²⁺ + e → Li⁺ + γ | Li19 | $`1.87\times10^{-11}T_{300}^{-0.641}e^{-T/1.76\times10^6} + 5.34\times10^{-8}T_{300}^{-1.23}e^{-9.23\times10^5/T}`$; note below the table | Lepp et al. (2002, Table 1, Nos. 11, 12) |
 | 122 | Li³⁺ + e → Li²⁺ + γ | Li20 | $`4.83\times10^{-11}T_{300}^{-0.621}e^{-T/1.67\times10^6}`$ | Lepp et al. (2002) |
 | 123 | D⁻ + Li⁺ → D + Li | Li21 | $`3.71\times10^{-7}T_{300}^{-0.51}e^{T/44100}`$ | Lepp et al. (2002) |
 | 124 | D⁺ + Li⁻ → D + Li | Li22 | $`2.28\times10^{-7}T_{300}^{-0.51}e^{T/44100}`$ | Lepp et al. (2002) |
@@ -479,6 +490,11 @@ The reference numbers of N19 Table 1 for these rows are: (1) GA08, (2)
 Kreckel et al. 2010, (3) Coppola et al. 2011b, (4) Forrey 2013, (5) GS09, (6)
 Lenzuni et al. 1991, (7) Stancil et al. 1998, (8) B11, (9) Lepp et al. 2002,
 (10) Mizusawa et al. 2005 and (11) McElroy et al. 2013.
+
+Row 121 is the sum of radiative (first term) and dielectronic (second term)
+recombination. Dielectronic capture excites the 1s electron of the hydrogenic ion
+(1s–2p, $`1.07\times10^6`$ K), so it vanishes below about $`10^5`$ K, where radiative
+recombination sets the rate.
 
 ### 3.2.7 Collisional ionization of Li by H₂
 
@@ -507,8 +523,10 @@ only with cosmic rays (N19, Table 2).
 
 The rate coefficients are those of Table 3.2. Of the reverse rates of
 §3.2.2, the minimal network keeps those of rows 8, 15, 17, 19 and 21. It omits the
-collisional ionization of He (row 3) and the H–He charge transfer (row 28
-and its reverse).
+collisional ionization of H (rows 1 and 22) and He (row 3) and the H–He charge transfer
+(row 28 and its reverse). In an external Lyman–Werner field the gas reaches ~8000 K, where
+the collisional ionization of H supplies electrons for the H₂ formation, so the onset of
+H₂ cooling differs from that of the full network.
 
 ### 3.2.9 D⁺ + H₂ → H⁺ + HD (row 57)
 

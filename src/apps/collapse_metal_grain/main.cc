@@ -102,9 +102,11 @@
 //   rho        (N_rows,)   — mass density [g/cm^3]
 //   Lambda_net  (N_rows,)   — net cooling [erg g^-1 s^-1]
 //   Lambda_line (N_rows,)   — total line cooling
-//   Lambda_cnt  (N_rows,)   — continuum cooling
+//   Lambda_cnt  (N_rows,)   — total continuum cooling (grain + gas)
 //   Lambda_gr   (N_rows,)   — grain continuum cooling
-//   Lambda_gas  (N_rows,)   — gas continuum cooling (ff + CIA)
+//   Lambda_gas  (N_rows,)   — gas continuum cooling, from the tabulated mean
+//              opacity (default) or, with METAL_CONT_EMISSION=abundances_tau,
+//              at the cell's abundances (docs/output_schema.md)
 //   Lambda_chem   (N_rows,)   — chemical cooling
 //   Gamma_cmp   (N_rows,)   — compressional heating
 //   Lambda_H2   (N_rows,)   — H2 line cooling

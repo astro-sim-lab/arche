@@ -23,11 +23,10 @@ NO_BUILD=""
 
 OUT="results/cr0_zscan"
 
-# The model choices are the defaults (docs/parameters.md).  For the choices of
-# 2.0.1 (the grain energy balance is that of the paper, eq. 10), uncomment:
+# The model choices are the defaults (docs/parameters.md).  For the grain energy
+# balance (eq. 10) and the photon reverse field (eq. 9) of the paper, uncomment:
 MODEL=()
-# MODEL=(--metal-h2heat-ncr omukai2000 --metal-grain-balance tgas_field
-#        --metal-photo-reverse-field tgas)
+# MODEL=(--metal-grain-balance tgas_field --metal-photo-reverse-field tgas)
 
 Z_VALUES=(1e-6 1e-5 1e-4 1e-3 1e-2 1e-1 1e+0)
 

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 
 #include "core/finite.h"  // arche::is_finite, is_nan, is_inf (finite-math-only safe)
@@ -150,11 +151,15 @@ inline AtomicFractions solve(double T, double nHI, double ne, double radius,
 // k_f*K is based on total neutral H. Replace the LTE entrance probabilities
 // of the excited fragment and (for H+H) its ground-state collision partner.
 // Combine the threshold and shell energy before exponentiating at low T.
+// mn: slots of X+ + Y- -> X + Y, dr: of XY+ + e -> X + Y (X, Y = H or D),
+// heh: of HeH+ + e -> H + He (-1: none).  A D atom takes the populations of H.
 // Returns the populations for weight_photo_reverses.
-template <int N, class Rates>
-inline AtomicFractions correct(Rates& rates, const std::array<double, N>& lnK, double T,
-                    double nH, double rho, double jeans, const ChemParams& p,
-                    int mn, int dr, int heh) {
+template <int N, class Rates, std::size_t N_mn, std::size_t N_dr>
+inline AtomicFractions correct(Rates& rates, const std::array<double, N>& lnK,
+                               double T, double nH, double rho, double jeans,
+                               const ChemParams& p,
+                               const std::array<int, N_mn>& mn,
+                               const std::array<int, N_dr>& dr, int heh) {
   const auto atom =
       solve(T, nH * p.H, nH * p.electron_fraction, .5 * jeans,
             std::sqrt(3. * phys::pi / (32. * phys::G * rho)), p.h_line_photons);
@@ -164,11 +169,14 @@ inline AtomicFractions correct(Rates& rates, const std::array<double, N>& lnK, d
            (atom.partition * atom.x[n - 1] / (n * n));
   };
   // Low-energy MN product shells (Stenrup et al. 2009, Fig. 5).
-  if (rates.want(mn + N))
-    rates[mn + N] = ground * (1.1e-5 * channel(mn, 1) + .025 * channel(mn, 2) +
-                              .974989 * channel(mn, 3));
+  for (const int row : mn)
+    if (rates.want(row + N))
+      rates[row + N] =
+          ground * (1.1e-5 * channel(row, 1) + .025 * channel(row, 2) +
+                    .974989 * channel(row, 3));
   // Vibrationally cold ion approximation, H(2) plus H(1) or He.
-  if (rates.want(dr + N)) rates[dr + N] = ground * channel(dr, 2);
+  for (const int row : dr)
+    if (rates.want(row + N)) rates[row + N] = ground * channel(row, 2);
   if (heh >= 0 && rates.want(heh + N)) rates[heh + N] = channel(heh, 2);
   return atom;
 }

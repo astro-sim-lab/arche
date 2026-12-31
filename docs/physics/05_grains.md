@@ -545,7 +545,10 @@ and 131–151), with the number of the same reaction in N21 (Table B1, column
 chemisorbed, X without a suffix in the gas phase. Rows 131–151 are the
 cosmic-ray desorption of the species of rows 22–42, which N21 count but do not
 number ("—"). The numbers 128 and 129 belong to the closed forms of §5.1.2,
-which are not table rows, and 130 is unused. D and HD are not adsorbed:
+which are not table rows, and 130 is unused. The rate coefficient of surface
+row $`n`$ is held in network slot $`990 + n`$ (the slot of row 135 is 1125, whether
+the table lists rows 128–130 or not); a row is addressed by its number, not by its
+position in the implementation's `kGrain` list, which lags the number by 3 from row 131 on. D and HD are not adsorbed:
 rows 4–6 (D → D(p), D → D(c), HD → HD(p)) and 127 (D + H(p) → HD) have zero
 rate and are not listed; HD forms on grains through network row 144 with the
 closed form of §5.1.2.

@@ -56,11 +56,13 @@ int main() {
         1. /
         std::expm1((energy(lines[i].upper + 1) - energy(lines[i].lower + 1)) /
                    (phys::k_B_eV * T));
-  correct<N>(sink, lnK, T, nH, nH * phys::m_p, 1.e20, p, 0, 1, 2);
+  correct<N>(sink, lnK, T, nH, nH * phys::m_p, 1.e20, p, std::array{0},
+             std::array{1}, 2);
   for (int i = 0; i < N; ++i)
     if (!(std::abs(k[i + N] / std::exp(lnK[i]) - 1.) < 1.e-6)) return 5;
   p.h_line_photons = {};
-  correct<N>(sink, lnK, 6500., 100., 100. * phys::m_p, 2.e20, p, 0, 1, 2);
+  correct<N>(sink, lnK, 6500., 100., 100. * phys::m_p, 2.e20, p, std::array{0},
+             std::array{1}, 2);
   if (!(std::abs(k[N] / std::exp(lnK[0]) - 1.1e-5) < 1.e-7 &&
         k[N + 1] / std::exp(lnK[1]) < 1.e-4 &&
         k[N + 2] / std::exp(lnK[2]) < 1.e-4))

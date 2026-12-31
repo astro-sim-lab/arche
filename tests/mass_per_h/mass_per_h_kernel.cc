@@ -15,14 +15,15 @@
 // Checks:
 //   K1 rate kernel (every model): compute_base_rates at n_H = 1e14 cm^-3,
 //      T = 4000 K, fixed mu, reads rho = n_H m_H (Jeans length, opacity and
-//      continuum depth of the reverse photo rates): some coefficient changes by
-//      more than 1e-6 relative between m0 and m1.  Z_metal = 0, so that the
+//      continuum depth of the reverse photo rates, on the column rho lambda_J / 2):
+//      some coefficient changes by more than 1e-6 relative between m0 and m1.  Z_metal = 0, so that the
 //      grain-surface rates (K3) stay out.
 //   K2 integrator mean molecular weight (every model): integ::base_rates gives,
 //      to 1e-12, compute_base_rates with mu = m1 / (particle sum) of y, and
 //      not the coefficients of mu = m0 / (particle sum).  The two paths build
 //      mu in different orders: g++ 11.4 differs by 2.8e-14 (clang by 0); the
-//      bound leaves room for other compilers, the sensitivity is 2.6e-2.
+//      bound leaves room for other compilers; mu enters through the Jeans length of the
+//      H level populations, and the sensitivity is at least 2e-3.
 //   K3 dust per H nucleus (metal models): Z_metal fixes the dust per H nucleus,
 //      so it does not depend on m_H (m1 = 1 + 4 * 0.0789 here).
 //      dust_per_gram_factor(kMassPerHConstant) is exactly 1.0, which keeps the
@@ -65,7 +66,7 @@
 //      compute_base_rates at n_H = 1e6 .. 1e12 cm^-3, T = 4000 K,
 //      T_gr = 20 K change between Z = 0 and Z = 1e-3 by
 //      esc(tau_gas + tau_dust) / esc(tau_gas), with
-//      tau_dust = Z kp_gr(rho, T_gr) (m0 / m_H) rho lambda_J / 2, for m0 and m1
+//      tau_dust = Z kp_gr(rho, T_gr) (m0 / m_H) x the column rho lambda_J / 2, for m0 and m1
 //      (1e-12).  With METAL_PHOTO_REVERSE_FIELD's tgas (set here; the default
 //      is mix).
 //
@@ -80,6 +81,7 @@
 #include <string>
 #include <type_traits>
 
+#include "../half_jeans_column.h"
 #include "solve/chemistry.h"
 
 namespace {
@@ -160,8 +162,9 @@ void check_rates(const char* nm, const Table& tbl) {
     p0.He = y[Sp::He];
     ChemParams p1 = p0;
     p1.mass_factor_per_h_nucleus = kM1;
-    compute_base_rates<Model>(nH, T, 1.2, p0, tbl, k0);
-    compute_base_rates<Model>(nH, T, 1.2, p1, tbl, k1);
+    compute_base_rates<Model>(nH, T, 1.2, p0, tbl, k0,
+                              half_jeans_column(nH, T, 1.2, kMassPerHConstant));
+    compute_base_rates<Model>(nH, T, 1.2, p1, tbl, k1, half_jeans_column(nH, T, 1.2, kM1));
     const double d = max_rel(k0, k1);
     std::printf("[%-20s] K1 rate kernel: max rel dk(m0 -> m1) = %.3e\n", nm, d);
     if (!(d > 1.0e-6)) fail(std::string(nm) + ": K1 rates do not read m_H");
@@ -170,8 +173,11 @@ void check_rates(const char* nm, const Table& tbl) {
   {
     const ChemParams p = params_with<Model>(kM1);
     integ::Context<Model> c;
+    ChemShielding sh;
+    sh.cnt_column = half_jeans_column(nH, T, 1.2, kM1);
     c.nH = nH;
     c.p = &p;
+    c.shield = &sh;
     c.tbl = &tbl;
     std::array<double, NR> kb{}, k1{}, k0{};
     integ::Radiative rad;
@@ -191,8 +197,8 @@ void check_rates(const char* nm, const Table& tbl) {
         thermo::make_eos_composition<Model>(y, kM1));
     const double mu0 = thermo::mean_molecular_weight(
         thermo::make_eos_composition<Model>(y, kMassPerHConstant));
-    compute_base_rates<Model>(nH, T, mu1, pl, tbl, k1);
-    compute_base_rates<Model>(nH, T, mu0, pl, tbl, k0);
+    compute_base_rates<Model>(nH, T, mu1, pl, tbl, k1, sh.cnt_column);
+    compute_base_rates<Model>(nH, T, mu0, pl, tbl, k0, sh.cnt_column);
     const double d1 = max_rel(kb, k1), d0 = max_rel(kb, k0);
     std::printf("[%-20s] K2 base_rates mu: vs mu(m1) %.3e, vs mu(m0) %.3e\n",
                 nm, d1, d0);
@@ -229,8 +235,8 @@ void check_rates(const char* nm, const Table& tbl) {
         ChemParams pd = pz;
         pd.Z_metal = Z;
         std::array<double, NR> kz{}, kd{};
-        compute_base_rates<Model>(nH, T, mu, pz, tbl, kz);
-        compute_base_rates<Model>(nH, T, mu, pd, tbl, kd);
+        compute_base_rates<Model>(nH, T, mu, pz, tbl, kz, half_jeans_column(nH, T, mu, m));
+        compute_base_rates<Model>(nH, T, mu, pd, tbl, kd, half_jeans_column(nH, T, mu, m));
         const double rho = nH * m * m_p;
         const double lJ = std::sqrt(pi * k_B * T / (G * mu * m_p * rho));
         const double t_gas = detail::eval_opacity(T, rho) * rho * (0.5 * lJ);

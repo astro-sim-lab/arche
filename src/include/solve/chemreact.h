@@ -297,7 +297,7 @@ double saha_nonthermal_shift(
     double nH, double T_K, const std::array<double, Model::N_sp>& y_S,
     const ReactionTable<Model::N_sp, Model::N_react>& tbl,
     const ChemParams& params,
-    const std::array<double, 2 * Model::N_react>& var,
+    const std::array<double, 2 * Model::N_react>& var, double cnt_column,
     const ContinuumPhotons* photons = nullptr) {
   constexpr int N_sp = Model::N_sp;
   constexpr int N_react = Model::N_react;
@@ -321,8 +321,8 @@ double saha_nonthermal_shift(
       thermo::make_eos_composition<Model>(y_S, p.mass_factor_per_h_nucleus);
   const double mu = thermo::mean_molecular_weight(eos);
   std::array<double, 2 * N_react> k{}, k0{};
-  compute_base_rates<Model>(nH, T_K, mu, p, tbl, k, photons);
-  compute_base_rates<Model>(nH, T_K, mu, p0, tbl, k0, photons);
+  compute_base_rates<Model>(nH, T_K, mu, p, tbl, k, cnt_column, photons);
+  compute_base_rates<Model>(nH, T_K, mu, p0, tbl, k0, cnt_column, photons);
   std::array<double, N_sp> r{}, r0{};
   std::array<double, N_sp * N_sp> J{};
   auto v = var, v0 = var;  // compute_rates writes its cache; keep the caller's

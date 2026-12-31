@@ -274,7 +274,7 @@ void metal_endothermic_rates(K& k_rxn, double T_K, double T300,
 template <class K, class WantSp>
 void metal_base_rates(double nH, double T_K, double mu,
                       const ChemParams& params, const MetalGrainTable& tbl,
-                      K& k_rxn, WantSp want_sp,
+                      K& k_rxn, WantSp want_sp, double cnt_column,
                       const ContinuumPhotons* photons = nullptr) {
   constexpr int N_sp = metal_grain::N_sp;
   constexpr int N_react = metal_grain::N_react;
@@ -299,6 +299,7 @@ void metal_base_rates(double nH, double T_K, double mu,
   // rho — parenthesization preserved per model for FP bit identity
   double rho = nH * params.mass_factor_per_h_nucleus * m_p;
 
+  // The Jeans length sets the line escape of the H level populations only.
   double lmbd_J = std::sqrt(pi * k_B * T_K / (G * mu * m_p * rho));
   double kap, k_gr, tau_cnt;
   if (photons) {
@@ -309,7 +310,7 @@ void metal_base_rates(double nH, double T_K, double mu,
     kap = detail::eval_opacity(T_K, rho);
     k_gr = detail::kp_gr(rho, params.T_gr_K) * params.Z_metal *
            dust_per_gram_factor(params.mass_factor_per_h_nucleus);
-    tau_cnt = (kap + k_gr) * rho * (0.5 * lmbd_J);
+    tau_cnt = (kap + k_gr) * cnt_column;
   }
 
   std::array<double, N_sp + 3> pf;
@@ -376,7 +377,8 @@ void metal_base_rates(double nH, double T_K, double mu,
       k_rxn, T_K, tau_cnt, metal_grain::loop::n_std, tbl, pf, lnKeqb);
   metal_endothermic_rates(k_rxn, T_K, T300, tbl, pf);
   const auto h_levels = hydrogen_excitation::correct<N_react>(
-      k_rxn, lnKeqb, T_K, nH, rho, lmbd_J, params, 14, 16, 35);
+      k_rxn, lnKeqb, T_K, nH, rho, lmbd_J, params, rxn::mutual_neutralization,
+      rxn::dissociative_recombination, rxn::HeHp_e_to_H_He);
   // Entrance levels of the case-B photon reverse (PhotoReverseLevels).
   hydrogen_excitation::weight_photo_reverses<N_react>(k_rxn, h_levels, T_K,
                                                       params, rxn::Hp_rec_caseB);
@@ -496,12 +498,14 @@ void metal_base_rates(double nH, double T_K, double mu,
 // Computes all rate coefficients k_rxn[0..2*N_react-1].
 //   k_rxn[num-1]            = forward rate for reaction num (1-based)
 //   k_rxn[num-1 + N_react]  = reverse rate (computed from detailed balance)
+// cnt_column is ChemShielding::cnt_column [g cm^-2], the column of the photo reverses'
+// depth; it has no default, so that no caller leaves it out. With `photons` (the grain
+// mixture, whose depth is already on that column) it is not read.
 // ---------------------------------------------------------------------------
 // Photon depth tau_cnt of the photo reverses of the models without grains, whose
 // coefficient is k_f K (1 - e^-tau_cnt) (kinetics/rates.h field_dilution), on the
-// one-sided column rho lambda_J / 2 [g cm^-2] (from the centre of a core of
-// diameter lambda_J to its edge, the column the collapse applications pass as
-// ChemShielding::cnt_column):
+// column of the continuum cooling, ChemShielding::cnt_column [g cm^-2] (0: no internal
+// field, every photo reverse is 0):
 //   lte_table, abundances: kappa_gas (detail::eval_opacity) x column, the local field
 //     taken as (1 - e^-tau) B_nu(T).
 //   abundances_tau (and model_default): the field J = (1 - e^-tau_P) S with the grey
@@ -532,6 +536,7 @@ void compute_base_rates(double nH, double T_K, double mu,
                         const ChemParams& params,
                         const ReactionTable<Model::N_sp, Model::N_react>& tbl,
                         std::array<double, 2 * Model::N_react>& k_rxn,
+                        double cnt_column,
                         const ContinuumPhotons* photons = nullptr) {
   constexpr int N_sp = Model::N_sp;
   constexpr int N_react = Model::N_react;
@@ -557,8 +562,8 @@ void compute_base_rates(double nH, double T_K, double mu,
     double lmbd_J = std::sqrt(pi * k_B * T_K / (G * mu * m_p * rho));
     double tau_cnt =
         cont_tau_at_abundances(params.cont_emission, false)
-            ? prim_photon_tau(nH, T_K, rho, rho * (0.5 * lmbd_J), params)
-            : detail::eval_opacity(T_K, rho) * rho * (0.5 * lmbd_J);
+            ? prim_photon_tau(nH, T_K, rho, cnt_column, params)
+            : detail::eval_opacity(T_K, rho) * cnt_column;
 
     std::array<double, N_sp + 3> pf;
     pf_prim::eval_pf_set<typename Model::Species, N_react>(T_K, tbl, pf);
@@ -609,7 +614,8 @@ void compute_base_rates(double nH, double T_K, double mu,
         k_rxn, T_K, tau_cnt, zero_metal_minimal::loop::n_std, tbl, pf, lnKeqb);
     DirectRates<N_react> sink{k_rxn};
     const auto h_levels = hydrogen_excitation::correct<N_react>(
-        sink, lnKeqb, T_K, nH, rho, lmbd_J, params, 20, 21, -1);
+        sink, lnKeqb, T_K, nH, rho, lmbd_J, params, std::array{20},
+        std::array{21}, -1);
     // Slot 0: num 2, case B.
     hydrogen_excitation::weight_photo_reverses<N_react>(sink, h_levels, T_K,
                                                         params, 0);
@@ -641,14 +647,15 @@ void compute_base_rates(double nH, double T_K, double mu,
     k.n_rows = static_cast<int>(metal_grain_minimal::kKeptStdRows.size());
     metal_base_rates(nH, T_K, mu, params, *tbl.aux_full_metal, k, [](int i) {
       return metal_grain_minimal::kKeptFullSpecies[i];
-    }, photons);
+    }, cnt_column, photons);
     return;
   }
 
   // ── Full metal_grain network: every reaction. ──
   if constexpr (Model::has_grain && !Model::is_compact_metal) {
     DirectRates<N_react> k{k_rxn};
-    metal_base_rates(nH, T_K, mu, params, tbl, k, [](int) { return true; }, photons);
+    metal_base_rates(nH, T_K, mu, params, tbl, k, [](int) { return true; },
+                     cnt_column, photons);
     return;
   }
 
@@ -668,8 +675,8 @@ void compute_base_rates(double nH, double T_K, double mu,
     double lmbd_J = std::sqrt(pi * k_B * T_K / (G * mu * m_p * rho));
     double tau_cnt;
     tau_cnt = cont_tau_at_abundances(params.cont_emission, false)
-                  ? prim_photon_tau(nH, T_K, rho, rho * (0.5 * lmbd_J), params)
-                  : detail::eval_opacity(T_K, rho) * rho * (0.5 * lmbd_J);
+                  ? prim_photon_tau(nH, T_K, rho, cnt_column, params)
+                  : detail::eval_opacity(T_K, rho) * cnt_column;
     std::array<double, N_sp + 3> pf;
     pf_prim::eval_pf_set<typename Model::Species, N_react>(T_K, tbl, pf);
     // -----------------------------------------------------------------------
@@ -760,7 +767,8 @@ void compute_base_rates(double nH, double T_K, double mu,
         k_rxn, T_K, tau_cnt, zero_metal::loop::n_std, tbl, pf, lnKeqb);
     DirectRates<N_react> sink{k_rxn};
     const auto h_levels = hydrogen_excitation::correct<N_react>(
-        sink, lnKeqb, T_K, nH, rho, lmbd_J, params, 14, 16, 35);
+        sink, lnKeqb, T_K, nH, rho, lmbd_J, params, rxn::mutual_neutralization,
+        rxn::dissociative_recombination, rxn::HeHp_e_to_H_He);
     hydrogen_excitation::weight_photo_reverses<N_react>(
         sink, h_levels, T_K, params, rxn::Hp_rec_caseB);
     // -----------------------------------------------------------------------
@@ -1346,8 +1354,8 @@ void compute_rates_impl(const std::array<double, 2 * Model::N_react>& k_rxn,
 
     // Loop 4: grain surface reactions.  Their forward rates live in the grain
     // band above the gas-phase block (compact: k_rxn[N_gas..N_gas+N_grain);
-    // full: k_rxn[990..]), addressed by the run of nums following the last
-    // gas-phase reaction.
+    // full: k_rxn[990..]), addressed by the ID of each row counted from the
+    // last gas-phase reaction.
     {
       constexpr int n_pre_surface = g_n_std + g_n_cr + g_n_charge;
       const int num_start = (tbl.n_loaded >= n_pre_surface &&
@@ -1355,7 +1363,11 @@ void compute_rates_impl(const std::array<double, 2 * Model::N_react>& k_rxn,
                                 ? tbl.reactions[n_pre_surface - 1].num
                                 : g_surface_begin;
       for (int ire = 0; ire < tbl.n_grain; ++ire) {
-        int num = num_start + 1 + ire;
+        // Slot by the row's grain reaction ID, not by its position: the table
+        // has no rows for IDs 128-130 (closed-form H2/HD formation, unused), so
+        // from ID 131 on the position lags the ID by 3.  The compact network
+        // renumbers its rows 1..N, so there ID == position + 1.
+        int num = num_start + tbl.grain_reactions[ire].num;
         if (num < 1 || num > N_react) continue;
         int r1 = tbl.grain_reactions[ire].reactants[0],
             r2 = tbl.grain_reactions[ire].reactants[1];

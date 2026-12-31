@@ -41,20 +41,19 @@
 //   H- ff: John (1988) eq. 6 and Table 3a (lambda > 0.3645 um), 3b (0.1823-0.3645 um;
 //     the two blended linearly over 0.3445-0.3845 um),
 //     per H atom and unit electron pressure, stimulated emission included; below
-//     0.1823 um continued as lambda^3 from the 0.1823 um value, and above 10080 K
-//     (theta < 0.5, outside the fit) at theta = 0.5 (ARCHE choices).
-//     Note: its Planck mean is 1.59-1.68 times the M19 H- free-free emission fit at
-//     1000-20000 K, the factor pi^2/6 of applying (1 - e^-x) twice; the emission
-//     (cnt_thin_abund) keeps the M19 fit.
+//     0.1823 um continued as lambda^3 from the 0.1823 um value (an ARCHE choice).
+//     Outside the fit's 1400-10080 K: hm_ff_theta_powers.
 //   H ff: alpha = 3.692e8 (1 - e^-x) T^-1/2 nu^-3 n(e) n(H+) cm^-1 (Rybicki &
 //     Lightman 1979 eq. 5.18b, g_ff = 1).
 //   CIA: cooling/gas_opacity_cia.h (tools/python/gen_gas_opacity_cia.py): bin means of
 //     the HITRAN binary coefficients on (log10 T, ln nu~), bilinear in alpha (the table's log10 alpha
 //     converted once);
-//     T clamped to the data (H2-H2 200-2992 K, H2-He 200-9461 K): above the data the
+//     T clamped to the data (H2-H2 200-2992 K, H2-He 200-9463 K): above the data the
 //     spectrum of the top temperature is used at the actual wavenumbers; alpha ~
 //     nu~^2 below 20 cm^-1 (the low-frequency limit of a translational band); 0 above
 //     the data (H2-H2 10000 cm^-1, H2-He 20000 cm^-1).
+// cnt_thin_abund (cooling/cooling.h) emits H- ff and the two CIE terms with these same
+// Planck means, without a second stimulated-emission factor.
 // Checks (tests/gas_mean_opacity.cc): with LTE abundances the means reproduce M19
 // Tables A3, A4 (log T = 2.7-4.3, log rho = -17 to -6) within 0.07 dex in kappa_P
 // and 0.05 dex in kappa_R at T >= 2000 K; kappa_R is up to 0.7 dex above Table A4 at
@@ -178,12 +177,36 @@ inline double hm_ff_sum(const double (&c)[6][6], double lam,
   return s;
 }
 
+// The powers th_pow[n] = theta^((n+2)/2), n = 0..5, theta = 5040 K / T, of John's eq. 6
+// at T [K]. The fit holds for theta = 0.5-3.6 (1400-10080 K). Outside (ARCHE choices):
+//   T < 1400 K: the 1400 K coefficient times (theta / 3.6)^(1/2). At energies where the
+//     e-H cross section is constant (s-wave scattering), the emissivity per electron at
+//     h nu << kT goes as <v^3> ~ T^(3/2), so the net absorption coefficient
+//     j_nu / B_nu goes as T^(1/2) lambda^2 and, per unit electron pressure, as T^(-1/2).
+//     The polynomial itself, whose terms alternate in sign, grows as theta^3.5 there.
+//   T > 10080 K: the polynomial at the actual theta, positive over the wavelengths of the
+//     means up to 1e8 K.
+inline std::array<double, 6> hm_ff_theta_powers(double T) {
+  constexpr double kThMax = 3.6;
+  const double theta = 5040.0 / T;
+  const double th = std::fmin(theta, kThMax);
+  const double scale = theta > kThMax ? std::sqrt(theta / kThMax) : 1.0;
+  const double sq = std::sqrt(th);
+  std::array<double, 6> th_pow{};
+  double p = th;  // n = 0: th^(2/2)
+  for (int n = 0; n < 6; ++n) {
+    th_pow[n] = scale * p;
+    p *= sq;
+  }
+  return th_pow;
+}
+
 // H- free-free coefficient [cm^4 dyn^-1] per H atom and unit electron pressure at
-// lambda [um], with th_pow[n] = (5040/T)^((n+2)/2), n = 0..5 (John 1988, eq. 6).
+// lambda [um], with th_pow = hm_ff_theta_powers(T) (John 1988, eq. 6).
 inline double hm_ff_tab(double lam, const std::array<double, 6>& th_pow) {
-  // The two tables meet at 0.3645 um with a step (up to ~6 %); they are blended
-  // linearly over 0.3445-0.3845 um so that the coefficient is continuous in lambda
-  // (an ARCHE choice).
+  // The two tables meet at 0.3645 um with a step (below 0.6 % at 1400-10080 K, 5 % at
+  // 2e4 K, 11 % at 3e4 K); they are blended linearly over 0.3445-0.3845 um so that the
+  // coefficient is continuous in lambda (an ARCHE choice).
   double s;
   if (lam >= 0.3845)
     s = hm_ff_sum(kHmFfRed, lam, th_pow);
@@ -253,19 +276,7 @@ inline void eval_node_factors(double T, NodeFactorArray& f) {
   const auto& N = nodes();
   const double kT = phys::k_B * T;
   const double lgT = std::log10(T);
-  // John's (1988) free-free fit holds for theta = 5040 K / T in 0.5-3.6; above 10080 K
-  // (theta < 0.5, where its polynomial turns negative in places) theta is held at 0.5,
-  // continuous in T (an ARCHE choice; H free-free dominates there).
-  const double th = std::fmax(5040.0 / T, 0.5);
-  std::array<double, 6> th_pow{};
-  {
-    const double sq = std::sqrt(th);
-    double p = th;  // n = 0: th^(2/2)
-    for (int n = 0; n < 6; ++n) {
-      th_pow[n] = p;
-      p *= sq;
-    }
-  }
+  const auto th_pow = hm_ff_theta_powers(T);
   constexpr double kLamCut = 0.1823;  // [um]
   const double ff_cut = hm_ff_tab(kLamCut, th_pow);
   constexpr double kChiH = 13.598434 * phys::eV_to_erg;  // [erg]
@@ -524,16 +535,7 @@ std::array<double, kNFn> node_functions(double T) {
   std::array<double, kNFn> f{};
   const double kT = phys::k_B * T;
   const double lgT = std::log10(T);
-  const double th = std::fmax(5040.0 / T, 0.5);
-  std::array<double, 6> th_pow{};
-  {
-    const double sq = std::sqrt(th);
-    double p = th;
-    for (int n = 0; n < 6; ++n) {
-      th_pow[n] = p;
-      p *= sq;
-    }
-  }
+  const auto th_pow = hm_ff_theta_powers(T);
   constexpr double kLamCut = 0.1823;  // [um]
   const double ff_cut = hm_ff_tab(kLamCut, th_pow);
   const double ffH = 3.692e8 / std::sqrt(T);
@@ -712,8 +714,7 @@ inline const FnTable& fn_table() {
 // The functions of T outside the table (T < 1 K, T >= 1e8 K): the 64-node sums, about
 // one gas_mean_opacity in cost. At 1e8 K they meet the table within 4e-5 dex, at 1 K
 // within 0.02 dex except the H- bf Planck terms: the absorption is 0 on both sides
-// (e^-8763), the emission kPHmEm drops from 6e-27 to 0, 1e-4 of the H- ff emission term
-// there (tests/gas_mean_opacity.cc [g]).
+// (e^-8763), the emission kPHmEm drops from 6e-27 to 0 (tests/gas_mean_opacity.cc [g]).
 inline std::array<double, kNFn> outside_functions(double T) {
   return node_functions<kNodes>(T);
 }

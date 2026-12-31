@@ -407,11 +407,14 @@ Handback integrate_rest(const IntervalInputs<Model>& in,
     const ChemParams pa = attempt_params<Model>(in, pr.p, p0.T, p0.y);
     {
       double shift = -1.0;
-      if (integ::saha_regime<Model>(in.nH, p0.y, p0.T, pa, in.tbl, cell.var,
-                                    &shift, in.shield)) {
+      bool no_state = false;
+      if (!pr.no_saha &&
+          integ::saha_regime<Model>(in.nH, p0.y, p0.T, pa, in.tbl, cell.var,
+                                    &shift, &no_state, in.shield)) {
         --st.attempted_substeps;  // not attempted: the Saha step is backward Euler's
         return back_to_be(hb);
       }
+      st.saha_unsolved_attempts += int(pr.no_saha || no_state);
     }
     int q = (nh >= 3 && !order1) ? 2 : 1;
     StageBase<Model> base;

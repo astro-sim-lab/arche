@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "half_jeans_column.h"
 #include "models/primordial/traits.h"
 #include "solve/chemistry.h"
 
@@ -46,7 +47,7 @@ int main() {
     pk.H = y[Sp::H];
     pk.H2 = 2.0 * y[Sp::H2];
     pk.He = y[Sp::He];
-    arche::compute_base_rates<M>(nH, T, 1.22, pk, tbl, k);  // mu: any fixed value
+    arche::compute_base_rates<M>(nH, T, 1.22, pk, tbl, k, half_jeans_column(nH, T, 1.22));  // mu: any fixed value
     const double rtHm =
         k[M::cooling::rate_idx::Hm_H_to_H2_e] * y[Sp::Hm] * y[Sp::H];
     const double expect = nH < 1.0e13 ? -0.754 * 1.60219e-12 * rtHm * nH /

@@ -799,7 +799,7 @@ inline void compute_Li_rates(K& k_rxn, double T_K, double T300,
                  2.6e-10 * std::pow(T_K, 0.6) * std::exp(-400.0 / T_K);
   // Lepp+2002: k_rxn[820..826]
   if (k_rxn.want(820))
-    k_rxn[820] = 5.34e-8 * std::pow(T300, -1.23) * std::exp(-T_K / 9.23e5);
+    k_rxn[820] = ratelaw::prim::k_e_Lipp_to_Lip(T_K);  // shared
   if (k_rxn.want(821))
     k_rxn[821] = 4.83e-11 * std::pow(T300, -0.621) * std::exp(-T_K / 1.67e6);
   if (k_rxn.want(822))

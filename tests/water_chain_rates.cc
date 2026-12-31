@@ -39,6 +39,7 @@
 #include <memory>
 #include <string>
 
+#include "half_jeans_column.h"
 #include "solve/chemistry.h"
 #include "models/metal_grain/reactions.h"  // metal_grain::net::kMetalMinimalKeep
 
@@ -107,10 +108,11 @@ void check_full(const arche::MetalGrainTable& mt) {
   SubnormalCount sub;
   for (double nH : kNH)
     for (double T : kT) {
+      const double column = half_jeans_column(nH, T, kMu);
       ChemParams p = base_params();
-      arche::compute_base_rates<Nakauchi2021>(nH, T, kMu, p, mt, *k0);
+      arche::compute_base_rates<Nakauchi2021>(nH, T, kMu, p, mt, *k0, column);
       p.water_chain_rate22 = true;
-      arche::compute_base_rates<Nakauchi2021>(nH, T, kMu, p, mt, *k1);
+      arche::compute_base_rates<Nakauchi2021>(nH, T, kMu, p, mt, *k1, column);
       const auto f = formulas(T);
       ++n;
       for (int m = 0; m < 3; ++m) {
@@ -187,10 +189,11 @@ void check_minimal(const arche::MetalGrainTable& mt) {
   long diff = 0, kept = 0;
   for (double nH : kNH)
     for (double T : kT) {
+      const double column = half_jeans_column(nH, T, kMu);
       ChemParams p = base_params();
       p.water_chain_rate22 = true;
-      arche::compute_base_rates<Nakauchi2021>(nH, T, kMu, p, mt, *kf);
-      arche::compute_base_rates<Nakauchi2021_Minimal>(nH, T, kMu, p, *mn, *kc);
+      arche::compute_base_rates<Nakauchi2021>(nH, T, kMu, p, mt, *kf, column);
+      arche::compute_base_rates<Nakauchi2021_Minimal>(nH, T, kMu, p, *mn, *kc, column);
       int s = 0;
       for (int full_num : arche::metal_grain::net::kMetalMinimalKeep) {
         for (int slot : kSlots)

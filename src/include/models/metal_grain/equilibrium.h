@@ -32,11 +32,11 @@ namespace detail {
 // from the cell's own abundances, then, if that fails, from a start that depends on T
 // and n_H and the cell's budgets only (y_H from the H/H2 balance with ions neglected,
 // y_H + 2 K_H2 y_H^2 = y_H,tot, y_e from H+, D+ and Li+, y_C and y_O at their element
-// budgets). If both fail the active unknowns become NaN,
-// so the integrator's composition check (saha_at) rejects the step. The log-space
-// iteration keeps y_C and y_O positive: a floored step max(x + d, 1e-30) can pin them at
-// the floor, and the full network then breaks the C or O budget by up to 20 orders below
-// ~2800 K.
+// budgets). If both fail the active unknowns become NaN, so the integrator's composition
+// check (saha_at) fails and the step is taken by the network (solve/chemistry.h). The
+// log-space iteration keeps y_C and y_O positive: a floored step max(x + d, 1e-30) can pin
+// them at the floor, and the full network then breaks the C or O budget by up to 20 orders
+// below ~2800 K.
 template <class Residual>
 void metal_saha_solve(std::array<double, 4>& x,
                       const std::array<bool, 4>& active, double K_Hp,
@@ -234,8 +234,8 @@ inline void equichem_metal(
            yy[Sp::CHp] + yy[Sp::CH2p] + yy[Sp::CH3p] + yy[Sp::CH4p] +
            yy[Sp::CH5p] + yy[Sp::Op] + yy[Sp::O2p] + yy[Sp::OHp] + yy[Sp::COp] +
            yy[Sp::H2Op] + yy[Sp::HCOp] + yy[Sp::O2Hp] + yy[Sp::H3Op] +
-           yy[Sp::H2COp] + yy[Sp::H2COHp] + yy[Sp::Lip] + yy[Sp::LiHp] +
-           yy[Sp::Kp] + yy[Sp::Nap] + yy[Sp::Mgp] +
+           yy[Sp::H2COp] + yy[Sp::HOCOp] + yy[Sp::H2COHp] + yy[Sp::Lip] +
+           yy[Sp::LiHp] + yy[Sp::Kp] + yy[Sp::Nap] + yy[Sp::Mgp] +
            2.0 * (yy[Sp::Hepp] + yy[Sp::Lipp]) + 3.0 * yy[Sp::Lippp] -
            (yy[Sp::e] + yy[Sp::Hm] + yy[Sp::Dm] + yy[Sp::Lim]);
   };

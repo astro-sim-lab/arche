@@ -31,6 +31,7 @@
 #include <string>
 #include <vector>
 
+#include "half_jeans_column.h"
 #include "solve/chemistry.h"
 #include "models/metal_grain/reactions.h"  // metal_grain::net::kMetalMinimalKeep
 
@@ -109,7 +110,8 @@ std::vector<double> temperatures() {
 }
 
 void rates(const arche::MetalGrainTable& mt, double nH, double T, KF& k) {
-  arche::compute_base_rates<Nakauchi2021>(nH, T, kMu, base_params(), mt, k);
+  arche::compute_base_rates<Nakauchi2021>(nH, T, kMu, base_params(), mt, k,
+                                          half_jeans_column(nH, T, kMu));
 }
 
 void check_fits(const arche::MetalGrainTable& mt) {
@@ -230,7 +232,8 @@ void check_minimal(const arche::MetalGrainTable& mt) {
   for (double nH : {1.0e2, 1.0e8, 1.0e14})
     for (double T : {3.0, 9.0, 17.0, 100.0, 300.0, 1000.0, 5.0e3, 5.0e4}) {
       rates(mt, nH, T, *kf);
-      arche::compute_base_rates<Nakauchi2021_Minimal>(nH, T, kMu, base_params(), *mn, *kc);
+      arche::compute_base_rates<Nakauchi2021_Minimal>(nH, T, kMu, base_params(), *mn, *kc,
+                                                      half_jeans_column(nH, T, kMu));
       int s = 0;
       for (int row : arche::metal_grain::net::kMetalMinimalKeep) {
         touched += std::any_of(fits().begin(), fits().end(), [row](const Fit& f) { return f.row == row; });

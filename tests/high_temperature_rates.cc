@@ -10,6 +10,7 @@
 #include <iterator>
 #include <memory>
 
+#include "half_jeans_column.h"
 #include "api/arche_capi.h"
 #include "model_traits.h"
 #include "solve/chemistry.h"
@@ -38,7 +39,9 @@ bool check_rates(const char* name,
   std::array<double, 2 * Model::N_react> rates{};
   bool ok = true;
   for (double T : {1.0e5, 1.0e6, 1.0e7, 1.0e8}) {
-    arche::compute_base_rates<Model>(kDensity, T, 1.23, params, table, rates);
+    arche::compute_base_rates<Model>(
+        kDensity, T, 1.23, params, table, rates,
+        half_jeans_column(kDensity, T, 1.23, params.mass_factor_per_h_nucleus));
     for (const auto& row : rows) {
       const double forward = rates[row.slot];
       const double reverse = rates[row.slot + Model::N_react];
