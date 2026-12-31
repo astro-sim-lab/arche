@@ -182,7 +182,7 @@ def self_test() -> int:
     def rise_drop(x0: float) -> NDArray[np.float64]:
         # rises with slope 0.23 over 0.02 dex before the drop, as in the observed track
         rise = 0.23 * np.clip(x - (x0 - 0.02), 0.0, None) * (x < x0)
-        return track(x0) + rise + 0.23 * 0.02 * (x >= x0)
+        return track(x0) + rise + 0.23 * 0.02 * (x >= x0).astype(np.float64)
 
     y = track(11.37)
     cases = [
